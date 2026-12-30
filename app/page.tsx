@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Bell, Check, FileText, Lock, PiggyBank, ReceiptText, RotateCcw, ScanLine, ShieldCheck, Smartphone, Sparkles, TrendingUp, Wallet } from "lucide-react";
 import { Logo } from "@/components/logo";
+import { SavingsSimulator } from "@/components/savings-simulator";
 
 const FEATURES = [
   { icon: Wallet, title: "Abonnements sous contrôle", text: "Ajoute chaque service, son prix et sa fréquence. SAVELY calcule ton coût mensuel et annuel réel, et t'alerte avant chaque prélèvement." },
@@ -37,6 +38,7 @@ export default function LandingPage() {
           <nav className="hidden items-center gap-7 text-sm text-slate-300 md:flex" aria-label="Navigation principale">
             <a href="#fonctionnalites" className="transition hover:text-white">Fonctionnalités</a>
             <a href="#fonctionnement" className="transition hover:text-white">Comment ça marche</a>
+            <a href="#simulateur" className="transition hover:text-white">Simulateur</a>
             <a href="#securite" className="transition hover:text-white">Sécurité</a>
             <a href="#faq" className="transition hover:text-white">FAQ</a>
           </nav>
@@ -161,6 +163,19 @@ export default function LandingPage() {
                 ))}
               </ul>
             </div>
+          </div>
+        </section>
+
+        {/* SIMULATEUR */}
+        <section id="simulateur" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-16">
+          <div className="grid gap-10 lg:grid-cols-[.85fr_1.15fr] lg:items-center">
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-emerald-400">Simulateur</p>
+              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-[40px]">Un premier aperçu de ce que tu pourrais économiser.</h2>
+              <p className="mt-4 text-[15px] leading-relaxed text-slate-400">Deux curseurs suffisent pour visualiser ton budget annuel d&apos;abonnements et la part que tu pourrais récupérer en résiliant ce qui ne te sert plus.</p>
+              <div className="mt-6 rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.06] p-4 text-[13px] leading-relaxed text-emerald-100">Essaie avec tes propres chiffres, puis crée ton compte pour que SAVELY calcule tes vraies économies à partir de tes abonnements enregistrés.</div>
+            </div>
+            <SavingsSimulator />
           </div>
         </section>
 
