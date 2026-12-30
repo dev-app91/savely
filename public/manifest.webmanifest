@@ -1,0 +1,26 @@
+{
+  "name": "SAVELY — Abonnements, achats, garanties",
+  "short_name": "SAVELY",
+  "description": "Gère tes abonnements, achats, tickets, factures, garanties et retours. Reçois des alertes avant chaque échéance.",
+  "id": "/",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#05070A",
+  "theme_color": "#05070A",
+  "lang": "fr",
+  "dir": "ltr",
+  "categories": ["finance", "productivity", "shopping"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Tableau de bord", "url": "/dashboard", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Mes abonnements", "url": "/subscriptions" },
+    { "name": "Mes achats", "url": "/purchases" }
+  ]
+}
