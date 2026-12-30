@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Bell, Check, FileText, Lock, PiggyBank, ReceiptText, RotateCcw, ScanLine, ShieldCheck, Smartphone, Sparkles, TrendingUp, Wallet } from "lucide-react";
+import { ArrowRight, Bell, Check, FileText, Lock, PiggyBank, ReceiptText, RotateCcw, ScanLine, ShieldCheck, Smartphone, TrendingUp, Wallet } from "lucide-react";
 import { Logo } from "@/components/logo";
 
 const FEATURES = [
@@ -7,23 +7,23 @@ const FEATURES = [
   { icon: ReceiptText, title: "Achats et tickets réunis", text: "Enregistre un achat en quelques secondes avec sa photo, son ticket, sa facture ou son code-barres. Tout reste classé au même endroit." },
   { icon: ShieldCheck, title: "Garanties sans fausse promesse", text: "Garantie légale, commerciale ou étendue : tu choisis le type et la durée. SAVELY ne devine jamais une durée légale et affiche toujours ta source." },
   { icon: RotateCcw, title: "Dates de retour suivies", text: "Note la date limite de retour d'un magasin, avec la politique appliquée. Reçois un rappel avant qu'il ne soit trop tard." },
-  { icon: Sparkles, title: "Documents analysés par IA", text: "Quand un fournisseur IA est configuré, SAVELY lit tes tickets, détecte le magasin, la date, le total et les articles. Tu vérifies chaque champ avant d'enregistrer." },
+  { icon: FileText, title: "Documents centralisés", text: "Range tes tickets, factures et notices au même endroit. Tu les retrouves par magasin, montant ou date, sans traitement automatique." },
   { icon: Bell, title: "Alertes utiles", text: "Paiements à venir, garanties qui expirent, retours à effectuer avant la date : les échéances arrivent dans l'application et en notification push quand c'est activé." },
   { icon: PiggyBank, title: "Économies réelles", text: "Doublons, abonnements délaissés, échéances annuelles : des suggestions calculées uniquement à partir de tes vraies données, sans offre inventée." },
   { icon: FileText, title: "Factures à retrouver", text: "Cherche un document par magasin, montant ou date, ouvre-le en un tap et garde-les pour faire valoir une garantie." }
 ];
 
 const STEPS = [
-  { n: "01", icon: ScanLine, title: "Ajoute tes achats", text: "Photo de ticket, PDF de facture ou saisie manuelle : tu choisis. Un pack IA peut pré-remplir les champs, que tu corriges librement." },
+  { n: "01", icon: ScanLine, title: "Ajoute tes achats", text: "Photo de ticket, PDF de facture ou saisie manuelle : tu choisis. Tu renseignes les champs à ton rythme, puis tu vérifies avant d'enregistrer." },
   { n: "02", icon: Wallet, title: "SAVELY organise tout", text: "Abonnements, dépenses, garanties et retours sont liés automatiquement à ton compte. Ton tableau de bord se met à jour en temps réel." },
   { n: "03", icon: TrendingUp, title: "Agis avant les échéances", text: "Résilie ce qui ne te sert plus, retourne un article à temps, fais jouer une garantie : tu économises sans y penser chaque semaine." }
 ];
 
 const FAQ = [
-  { q: "SAVELY est-elle gratuite ?", a: "Oui. Créer un compte et utiliser l'application est gratuit. Les notifications push et l'analyse IA sont proposées dès que l'hébergement les active ; leur configuration est gratuite ou soumise aux conditions de ton propre fournisseur." },
+  { q: "SAVELY est-elle gratuite ?", a: "Oui. Créer un compte et utiliser l'application est gratuit. Les notifications push sont proposées dès que l'hébergement les active ; leur configuration est gratuite ou soumise aux conditions de ton propre fournisseur." },
   { q: "Puis-je l'installer sur mon iPhone ?", a: "Oui. SAVELY est une PWA : sur Safari, appuie sur « Partager » puis « Sur l'écran d'accueil ». Sur Android, utilise « Installer l'application » dans Chrome. Elle fonctionne alors en mode plein écran." },
   { q: "Est-ce que SAVELY connaît la durée légale de garantie de mon pays ?", a: "Non, et elle ne l'invente pas. Tu renseignes le type de garantie, la durée et la source (ticket, contrat, site du vendeur). SAVELY calcule ensuite la date de fin à partir de ces informations et les affiche clairement." },
-  { q: "Quand l'IA analyse-t-elle mes documents ?", a: "Uniquement si un fournisseur IA est configuré côté serveur. Sans clé API, le bouton d'analyse indique « IA non configurée » et la saisie reste manuelle : aucune fausse analyse n'est affichée." },
+  { q: "Comment fonctionne la recherche ?", a: "La recherche filtre tes abonnements, tes achats et tes documents à partir de leur nom, de leur montant ou de leur date. Les résultats se mettent à jour pendant la saisie." },
   { q: "Mes données sont-elles privées ?", a: "Oui. Chaque ligne de la base est protégée par Row Level Security : tu ne peux lire et modifier que tes propres données. Tes fichiers sont dans un espace privé et les clés secrètes restent côté serveur." },
   { q: "Puis-je supprimer mon compte et mes données ?", a: "Oui, depuis Paramètres › Gestion du compte. La suppression efface ton compte, tes achats, documents, abonnements et préférences." }
 ];
@@ -139,10 +139,7 @@ export default function LandingPage() {
               </article>
             ))}
           </div>
-          <div className="mt-4 flex items-start gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 text-[13px] leading-relaxed text-slate-400">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-            <p><span className="font-medium text-slate-200">Transparence sur l&apos;IA :</span> l&apos;analyse automatique de documents fonctionne seulement lorsqu&apos;une clé fournisseur est configurée côté serveur. Sinon, SAVELY ne simule rien et te laisse tout saisir à la main.</p>
-          </div>
+
         </section>
 
         {/* SAVINGS */}
@@ -156,7 +153,7 @@ export default function LandingPage() {
                 <p className="mt-4 text-[15px] leading-relaxed text-slate-400">SAVELY rapproche tes abonnements, repère les doublons et ceux que tu n&apos;utilises plus, et met en avant les échéances qui méritent une décision. Les montants affichés sont toujours issus de tes propres chiffres.</p>
               </div>
               <ul className="space-y-3">
-                {["Doublons d'abonnements détectés automatiquement", "Abonnements délaissés depuis plus de 45 jours signalés", "Résiliations à faire avant une échéance annuelle", "Pistes IA détaillées uniquement si le module est configuré", "Catalogue de promotions où les exemples sont clairement signalés « démo »"].map((item) => (
+                {["Doublons d'abonnements détectés automatiquement", "Abonnements délaissés depuis plus de 45 jours signalés", "Résiliations à faire avant une échéance annuelle", "Aucune suggestion automatique : tout est calculé à partir de tes données", "Catalogue de promotions où les exemples sont clairement signalés « démo »"].map((item) => (
                   <li key={item} className="flex items-start gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3.5 text-sm text-slate-200"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />{item}</li>
                 ))}
               </ul>
@@ -177,7 +174,7 @@ export default function LandingPage() {
               {[
                 { icon: Lock, title: "Isolation par compte", text: "Row Level Security sur chaque table : impossible de lire ou modifier les données d'un autre utilisateur." },
                 { icon: FileText, title: "Fichiers privés", text: "Tickets, factures et photos vivent dans un espace de stockage privé, accessible uniquement par son propriétaire." },
-                { icon: ShieldCheck, title: "Clés côté serveur", text: "Les appels à l'IA, les notifications push et le cron passent par des routes serveur protégées." },
+                { icon: ShieldCheck, title: "Clés côté serveur", text: "Les notifications push et le cron passent par des routes serveur protégées." },
                 { icon: Check, title: "Suppression réelle", text: "La suppression du compte efface tes données. Tu peux aussi retirer un document ou un achat à tout moment." }
               ].map((c) => (
                 <div key={c.title} className="card p-5"><c.icon className="h-5 w-5 text-emerald-300" /><h3 className="mt-3 text-[15px] font-semibold text-white">{c.title}</h3><p className="mt-1.5 text-[13px] leading-relaxed text-slate-400">{c.text}</p></div>

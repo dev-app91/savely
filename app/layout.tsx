@@ -7,7 +7,7 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: { default: "SAVELY — Tes abonnements, achats et garanties sous contrôle", template: "%s · SAVELY" },
-  description: "SAVELY réunit tes abonnements, achats, tickets, factures, garanties et dates de retour dans une seule application claire, avec alertes et analyse IA de tes documents.",
+  description: "SAVELY réunit tes abonnements, achats, tickets, factures, garanties et dates de retour dans une seule application claire, avec alertes et suivi des échéances.",
   applicationName: "SAVELY",
   manifest: "/manifest.webmanifest",
   appleWebApp: { capable: true, title: "SAVELY", statusBarStyle: "black-translucent" },
