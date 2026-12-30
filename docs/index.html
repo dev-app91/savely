@@ -118,10 +118,9 @@
     <nav class="links">
       <a href="#fonctionnalites">Fonctionnalités</a>
       <a href="#fonctionnement">Comment ça marche</a>
-      <a href="#simulateur">Simulateur</a>
       <a href="#faq">FAQ</a>
     </nav>
-    <a class="navcta" href="#simulateur">Essayer</a>
+    <a class="navcta" href="#fonctionnalites">Découvrir</a>
   </div>
 </header>
 <main>
@@ -132,8 +131,8 @@
         <h1>Tout ce que tu dépenses.<br /><span class="grad">Rien de ce que tu oublies.</span></h1>
         <p class="lead">SAVELY rassemble tes abonnements, tes achats, tes tickets et tes factures au même endroit. Il surveille tes garanties et tes dates de retour, puis t'alerte et te montre où économiser. Simple, privé, pensé pour ton téléphone.</p>
         <div class="actions">
-          <a class="btn btn-main" href="#simulateur">Estimer mes économies →</a>
-          <a class="btn btn-ghost" href="#fonctionnalites">Découvrir l'application</a>
+          <a class="btn btn-main" href="#fonctionnalites">Découvrir l'application →</a>
+          <a class="btn btn-ghost" href="#securite">Voir la sécurité</a>
         </div>
         <ul class="checks"><li>Gratuit</li><li>Installable sur iPhone et Android</li><li>Données privées</li></ul>
       </div>
@@ -184,34 +183,6 @@
     </div>
   </section>
 
-  <section id="simulateur">
-    <div class="wrap grid2">
-      <div>
-        <p class="kicker">Simulateur</p>
-        <h2>Un premier aperçu de ce que tu pourrais économiser.</h2>
-        <p class="sub">Deux curseurs suffisent pour visualiser ton budget annuel d'abonnements et la part que tu pourrais récupérer en résiliant ce qui ne te sert plus.</p>
-        <div style="margin-top:22px;border:1px solid rgba(52,211,153,.2);background:rgba(52,211,153,.06);border-radius:18px;padding:16px;color:#d1fae5;font-size:13px;line-height:1.65">Essaie avec tes propres chiffres. Le calcul reste dans ton navigateur : aucune donnée n'est envoyée.</div>
-      </div>
-      <div class="card sim">
-        <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
-          <div><span class="badge">🧮 Simulateur</span><h3 style="margin:14px 0 0;font-size:21px;letter-spacing:-.02em">Combien pourrais-tu récupérer cette année ?</h3></div>
-          <button id="reset" style="border:1px solid rgba(255,255,255,.1);background:transparent;color:#cbd5e1;border-radius:12px;padding:8px 10px;font-size:12px;cursor:pointer">Réinitialiser</button>
-        </div>
-        <label for="monthly">Budget abonnements par mois <span class="val" id="vmonthly">45 €</span></label>
-        <input id="monthly" type="range" min="5" max="200" step="5" value="45" />
-        <div class="scale"><span>5 €</span><span>200 €</span></div>
-        <label for="share">Part que tu pourrais revoir <span class="val" id="vshare">20 %</span></label>
-        <input id="share" type="range" min="0" max="50" step="5" value="20" />
-        <div class="scale"><span>0 %</span><span>50 %</span></div>
-        <div class="results">
-          <div class="res"><span>Total annuel actuel</span><b id="annual">540 €</b></div>
-          <div class="res green"><span>🐷 Économie potentielle / an</span><b id="save">108 €</b></div>
-        </div>
-        <p class="note">Estimation indicative calculée à partir de tes réglages. SAVELY ne promet aucun montant : l'application repère les doublons et abonnements délaissés à partir de tes vraies données.</p>
-      </div>
-    </div>
-  </section>
-
   <section>
     <div class="wrap">
       <p class="kicker">Sécurité et vie privée</p>
@@ -244,7 +215,7 @@
       <div class="card cta">
         <h2>Reprends le contrôle de tes dépenses dès aujourd'hui.</h2>
         <p class="sub" style="margin-left:auto;margin-right:auto">Crée ton compte en moins d'une minute, ajoute ton premier abonnement ou ton premier ticket, et laisse SAVELY suivre le reste.</p>
-        <div class="actions"><a class="btn btn-main" href="#simulateur">Essayer le simulateur →</a><a class="btn btn-ghost" href="https://github.com/dev-app91/savely/archive/refs/heads/main.zip">Télécharger le code source</a></div>
+        <div class="actions"><a class="btn btn-main" href="#fonctionnalites">Découvrir l'application →</a><a class="btn btn-ghost" href="https://github.com/dev-app91/savely/archive/refs/heads/main.zip">Télécharger le code source</a></div>
       </div>
     </div>
   </section>
@@ -256,30 +227,6 @@
     <a href="https://github.com/dev-app91/savely">Code source sur GitHub</a>
   </div>
 </footer>
-<script>
-  (function () {
-    var monthly = document.getElementById('monthly');
-    var share = document.getElementById('share');
-    var vmonthly = document.getElementById('vmonthly');
-    var vshare = document.getElementById('vshare');
-    var annual = document.getElementById('annual');
-    var save = document.getElementById('save');
-    var reset = document.getElementById('reset');
-    function fmt(n) { return Math.round(n).toLocaleString('fr-FR') + ' €'; }
-    function update() {
-      var m = Number(monthly.value);
-      var s = Number(share.value);
-      var a = m * 12;
-      vmonthly.textContent = m + ' €';
-      vshare.textContent = s + ' %';
-      annual.textContent = fmt(a);
-      save.textContent = fmt(a * s / 100);
-    }
-    monthly.addEventListener('input', update);
-    share.addEventListener('input', update);
-    reset.addEventListener('click', function () { monthly.value = 45; share.value = 20; update(); });
-    update();
-  })();
-</script>
+
 </body>
 </html>
