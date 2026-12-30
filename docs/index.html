@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>SAVELY — Tes abonnements, achats et garanties sous contrôle</title>
+<meta name="description" content="SAVELY réunit tes abonnements, achats, tickets, factures, garanties et dates de retour dans une seule application claire, privée et pensée pour ton téléphone." />
+<meta name="theme-color" content="#05070A" />
+<style>
+  :root { color-scheme: dark; --bg:#05070A; --em:#10b981; --em2:#34d399; --line:rgba(255,255,255,.07); --muted:#94a3b8; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:#f8fafc; background:var(--bg); background-image:radial-gradient(1200px 600px at 80% -10%,rgba(16,185,129,.16),transparent 60%),radial-gradient(900px 500px at -10% 20%,rgba(5,150,105,.09),transparent 60%); background-attachment:fixed; min-height:100vh; }
+  a { color:inherit; text-decoration:none; }
+  .wrap { width:100%; max-width:1120px; margin:0 auto; padding:0 20px; }
+  header { position:sticky; top:0; z-index:20; backdrop-filter:blur(16px); background:rgba(5,7,10,.8); border-bottom:1px solid var(--line); }
+  .nav { height:64px; display:flex; align-items:center; justify-content:space-between; gap:16px; }
+  .logo { display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:-.02em; font-size:18px; }
+  .mark { width:32px; height:32px; border-radius:11px; background:linear-gradient(145deg,#34d399,#059669); display:grid; place-items:center; color:#03130d; font-weight:800; box-shadow:0 8px 24px -8px rgba(16,185,129,.8); }
+  .links { display:none; gap:26px; font-size:14px; color:#cbd5e1; }
+  .links a:hover { color:#fff; }
+  .navcta { display:inline-flex; align-items:center; justify-content:center; height:38px; padding:0 14px; border-radius:12px; background:var(--em); color:#03130d; font-weight:700; font-size:13px; }
+  .navcta:hover { background:var(--em2); }
+  main { overflow:hidden; }
+  section { padding:64px 0; }
+  .hero { padding:54px 0 42px; }
+  .grid2 { display:grid; gap:44px; align-items:center; }
+  .badge { display:inline-flex; align-items:center; gap:8px; border:1px solid rgba(52,211,153,.25); background:rgba(52,211,153,.08); color:#a7f3d0; padding:7px 13px; border-radius:999px; font-size:12px; font-weight:600; }
+  h1 { font-size:clamp(38px,7vw,62px); line-height:1.04; letter-spacing:-.035em; margin:22px 0 0; font-weight:750; }
+  .grad { background:linear-gradient(100deg,#fff 0%,#d1fae5 45%,#34d399 100%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .lead { margin:20px 0 0; color:var(--muted); font-size:17px; line-height:1.65; max-width:600px; }
+  .actions { display:flex; flex-direction:column; gap:12px; margin-top:28px; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:52px; padding:0 22px; border-radius:16px; font-weight:700; font-size:15px; transition:transform .2s,background .2s; }
+  .btn:hover { transform:translateY(-2px); }
+  .btn-main { background:var(--em); color:#03130d; box-shadow:0 14px 40px -12px rgba(16,185,129,.9); }
+  .btn-main:hover { background:var(--em2); }
+  .btn-ghost { border:1px solid rgba(255,255,255,.1); background:rgba(255,255,255,.04); color:#fff; }
+  .checks { display:flex; flex-wrap:wrap; gap:8px 18px; padding:0; margin:24px 0 0; list-style:none; color:#94a3b8; font-size:13px; }
+  .checks li::before { content:"✓"; color:var(--em2); font-weight:800; margin-right:6px; }
+  .card { border:1px solid var(--line); border-radius:26px; background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.02)); box-shadow:0 24px 80px -32px rgba(0,0,0,.8); }
+  .preview { padding:22px; position:relative; }
+  .preview:before { content:""; position:absolute; inset:-24px; z-index:-1; border-radius:40px; background:rgba(16,185,129,.18); filter:blur(60px); }
+  .eyebrow { color:rgba(110,231,183,.85); text-transform:uppercase; letter-spacing:.14em; font-size:11px; font-weight:700; }
+  .metric { margin-top:18px; padding:20px; border-radius:20px; border:1px solid rgba(52,211,153,.2); background:linear-gradient(135deg,rgba(52,211,153,.14),transparent); }
+  .metric .big { font-size:36px; font-weight:750; margin:6px 0 0; letter-spacing:-.04em; }
+  .mini { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:12px; }
+  .mini div { border:1px solid var(--line); background:rgba(255,255,255,.03); border-radius:16px; padding:13px; }
+  .mini b { font-size:20px; display:block; }
+  .mini span { color:var(--muted); font-size:11px; }
+  .row { display:flex; align-items:center; gap:12px; padding:13px; border:1px solid var(--line); background:rgba(255,255,255,.03); border-radius:16px; margin-top:10px; }
+  .ico { width:36px; height:36px; border-radius:12px; background:rgba(52,211,153,.12); color:#6ee7b7; display:grid; place-items:center; flex:none; font-size:17px; }
+  .row p { margin:0; font-size:13px; font-weight:600; }
+  .row small { color:var(--muted); font-size:11px; }
+  .kicker { color:var(--em2); text-transform:uppercase; letter-spacing:.18em; font-size:12px; font-weight:700; margin:0; }
+  h2 { font-size:clamp(28px,4.5vw,42px); line-height:1.12; letter-spacing:-.03em; margin:12px 0 0; font-weight:720; }
+  .sub { color:var(--muted); font-size:15px; line-height:1.7; max-width:640px; margin:14px 0 0; }
+  .feat { display:grid; gap:14px; margin-top:36px; }
+  .feat article { padding:22px; }
+  .feat h3 { margin:14px 0 0; font-size:15px; }
+  .feat p { color:var(--muted); font-size:13.5px; line-height:1.65; margin:8px 0 0; }
+  .ficon { width:42px; height:42px; border-radius:14px; background:rgba(52,211,153,.1); border:1px solid rgba(52,211,153,.2); color:#6ee7b7; display:grid; place-items:center; font-size:19px; }
+  .steps { display:grid; gap:14px; margin-top:36px; }
+  .step { padding:24px; position:relative; overflow:hidden; }
+  .step .num { position:absolute; right:18px; top:12px; font-size:48px; font-weight:750; color:rgba(255,255,255,.05); letter-spacing:-.06em; }
+  .step h3 { margin:16px 0 0; font-size:18px; }
+  .step p { color:var(--muted); font-size:13.5px; line-height:1.65; margin:8px 0 0; }
+  .sim { padding:24px; }
+  .sim label { display:flex; justify-content:space-between; font-size:14px; font-weight:600; margin-top:22px; }
+  .sim .val { background:rgba(52,211,153,.1); color:#6ee7b7; padding:4px 9px; border-radius:9px; font-size:12px; }
+  input[type=range] { width:100%; margin-top:12px; accent-color:#34d399; }
+  .scale { display:flex; justify-content:space-between; color:#475569; font-size:11px; margin-top:4px; }
+  .results { display:grid; gap:10px; margin-top:24px; }
+  .res { padding:16px; border-radius:18px; border:1px solid var(--line); background:rgba(255,255,255,.03); }
+  .res.green { border-color:rgba(52,211,153,.2); background:linear-gradient(135deg,rgba(52,211,153,.14),transparent); }
+  .res span { color:var(--muted); font-size:12px; }
+  .res b { display:block; font-size:26px; letter-spacing:-.03em; margin-top:4px; }
+  .res.green b { color:#6ee7b7; }
+  .note { color:#64748b; font-size:11px; line-height:1.6; margin:16px 0 0; }
+  .secgrid { display:grid; gap:14px; margin-top:32px; }
+  .sec { padding:20px; }
+  .sec h3 { margin:12px 0 0; font-size:15px; }
+  .sec p { margin:6px 0 0; color:var(--muted); font-size:13px; line-height:1.6; }
+  .faq { max-width:760px; margin:32px auto 0; }
+  details { border:1px solid var(--line); border-radius:20px; background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.02)); padding:16px 20px; margin-top:10px; }
+  summary { cursor:pointer; list-style:none; font-weight:600; font-size:15px; display:flex; justify-content:space-between; gap:16px; }
+  summary::-webkit-details-marker { display:none; }
+  summary:after { content:"+"; width:28px; height:28px; border-radius:999px; background:rgba(255,255,255,.06); display:grid; place-items:center; flex:none; transition:transform .2s; }
+  details[open] summary:after { transform:rotate(45deg); }
+  details p { color:var(--muted); font-size:14px; line-height:1.65; margin:12px 0 0; }
+  .cta { text-align:center; padding:56px 24px; position:relative; overflow:hidden; }
+  .cta h2 { font-size:clamp(28px,4.5vw,42px); }
+  .cta .actions { justify-content:center; }
+  footer { border-top:1px solid var(--line); padding:30px 0 44px; color:#64748b; font-size:12px; }
+  .foot { display:flex; flex-direction:column; gap:14px; align-items:center; text-align:center; }
+  .foot a { color:#94a3b8; }
+  .foot a:hover { color:#fff; }
+  @media (min-width:768px) {
+    .links { display:flex; }
+    .actions { flex-direction:row; }
+    .feat { grid-template-columns:repeat(2,1fr); }
+    .steps { grid-template-columns:repeat(3,1fr); }
+    .secgrid { grid-template-columns:repeat(2,1fr); }
+    .results { grid-template-columns:repeat(2,1fr); }
+    .foot { flex-direction:row; justify-content:space-between; text-align:left; }
+  }
+  @media (min-width:960px) {
+    .grid2 { grid-template-columns:1.05fr .95fr; gap:56px; }
+    .feat { grid-template-columns:repeat(4,1fr); }
+  }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:none; } }
+  .anim { animation:fadeUp .7s ease both; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a href="#" class="logo"><span class="mark">S</span>SAVELY</a>
+    <nav class="links">
+      <a href="#fonctionnalites">Fonctionnalités</a>
+      <a href="#fonctionnement">Comment ça marche</a>
+      <a href="#simulateur">Simulateur</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="navcta" href="#simulateur">Essayer</a>
+  </div>
+</header>
+<main>
+  <section class="hero">
+    <div class="wrap grid2">
+      <div class="anim">
+        <span class="badge">✦ Abonnements · Achats · Garanties · Économies</span>
+        <h1>Tout ce que tu dépenses.<br /><span class="grad">Rien de ce que tu oublies.</span></h1>
+        <p class="lead">SAVELY rassemble tes abonnements, tes achats, tes tickets et tes factures au même endroit. Il surveille tes garanties et tes dates de retour, puis t'alerte et te montre où économiser. Simple, privé, pensé pour ton téléphone.</p>
+        <div class="actions">
+          <a class="btn btn-main" href="#simulateur">Estimer mes économies →</a>
+          <a class="btn btn-ghost" href="#fonctionnalites">Découvrir l'application</a>
+        </div>
+        <ul class="checks"><li>Gratuit</li><li>Installable sur iPhone et Android</li><li>Données privées</li></ul>
+      </div>
+      <div class="card preview anim">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start">
+          <div><div class="eyebrow">Tableau de bord</div><div style="color:#94a3b8;font-size:13px;margin-top:4px">Aperçu illustratif</div></div>
+          <span style="border-radius:999px;background:rgba(255,255,255,.06);color:#94a3b8;padding:5px 10px;font-size:10px">Données fictives</span>
+        </div>
+        <div class="metric">
+          <span style="color:rgba(209,250,229,.8);font-size:13px">Abonnements actifs · par mois</span>
+          <p class="big">42,90 €</p>
+          <div style="color:rgba(167,243,208,.8);font-size:12px;margin-top:10px">↗ Soit 514,80 € par an — calcul automatique</div>
+        </div>
+        <div class="mini"><div><b>3</b><span>Achats</span></div><div><b>2</b><span>Factures</span></div><div><b>1</b><span>Retour proche</span></div></div>
+        <div class="row"><div class="ico">🔔</div><div><p>Paiement à venir : Service de streaming</p><small>13,99 € · dans 2 jours</small></div></div>
+        <div class="row"><div class="ico">🛡️</div><div><p>Garantie : Casque audio</p><small>Expire dans 24 jours · source : facture</small></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="fonctionnalites">
+    <div class="wrap">
+      <p class="kicker">Fonctionnalités</p>
+      <h2>Une seule app pour ne plus rien laisser filer.</h2>
+      <p class="sub">Chaque brique de SAVELY répond à un oubli du quotidien : un prélèvement oublié, un retour raté, une garantie jamais utilisée, une facture introuvable.</p>
+      <div class="feat">
+        <article class="card"><div class="ficon">💳</div><h3>Abonnements sous contrôle</h3><p>Ajoute chaque service, son prix et sa fréquence. SAVELY calcule ton coût mensuel et annuel réel, et t'alerte avant chaque prélèvement.</p></article>
+        <article class="card"><div class="ficon">🧾</div><h3>Achats et tickets réunis</h3><p>Enregistre un achat en quelques secondes avec sa photo, son ticket, sa facture ou son code-barres. Tout reste classé au même endroit.</p></article>
+        <article class="card"><div class="ficon">🛡️</div><h3>Garanties sans fausse promesse</h3><p>Garantie légale, commerciale ou étendue : tu choisis le type et la durée. SAVELY ne devine jamais une durée légale et affiche toujours ta source.</p></article>
+        <article class="card"><div class="ficon">↩️</div><h3>Dates de retour suivies</h3><p>Note la date limite de retour d'un magasin, avec la politique appliquée. Reçois un rappel avant qu'il ne soit trop tard.</p></article>
+        <article class="card"><div class="ficon">✨</div><h3>Documents analysés par IA</h3><p>Quand un fournisseur IA est configuré, SAVELY lit tes tickets, détecte le magasin, la date, le total et les articles. Tu vérifies chaque champ avant d'enregistrer.</p></article>
+        <article class="card"><div class="ficon">🔔</div><h3>Alertes utiles</h3><p>Paiements à venir, garanties qui expirent, retours à effectuer avant la date : les échéances arrivent dans l'application et en notification push.</p></article>
+        <article class="card"><div class="ficon">🐷</div><h3>Économies réelles</h3><p>Doublons, abonnements délaissés, échéances annuelles : des suggestions calculées uniquement à partir de tes vraies données, sans offre inventée.</p></article>
+        <article class="card"><div class="ficon">📄</div><h3>Factures à retrouver</h3><p>Cherche un document par magasin, montant ou date, ouvre-le en un tap et garde-les pour faire valoir une garantie.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section id="fonctionnement">
+    <div class="wrap">
+      <p class="kicker">Comment ça marche</p>
+      <h2>Trois étapes, puis SAVELY veille pour toi.</h2>
+      <div class="steps">
+        <article class="card step"><span class="num">01</span><div class="ficon">📷</div><h3>Ajoute tes achats</h3><p>Photo de ticket, PDF de facture ou saisie manuelle : tu choisis. Un pack IA peut pré-remplir les champs, que tu corriges librement.</p></article>
+        <article class="card step"><span class="num">02</span><div class="ficon">💳</div><h3>SAVELY organise tout</h3><p>Abonnements, dépenses, garanties et retours sont liés automatiquement à ton compte. Ton tableau de bord se met à jour en temps réel.</p></article>
+        <article class="card step"><span class="num">03</span><div class="ficon">📈</div><h3>Agis avant les échéances</h3><p>Résilie ce qui ne te sert plus, retourne un article à temps, fais jouer une garantie : tu économises sans y penser chaque semaine.</p></article>
+      </div>
+    </div>
+  </section>
+
+  <section id="simulateur">
+    <div class="wrap grid2">
+      <div>
+        <p class="kicker">Simulateur</p>
+        <h2>Un premier aperçu de ce que tu pourrais économiser.</h2>
+        <p class="sub">Deux curseurs suffisent pour visualiser ton budget annuel d'abonnements et la part que tu pourrais récupérer en résiliant ce qui ne te sert plus.</p>
+        <div style="margin-top:22px;border:1px solid rgba(52,211,153,.2);background:rgba(52,211,153,.06);border-radius:18px;padding:16px;color:#d1fae5;font-size:13px;line-height:1.65">Essaie avec tes propres chiffres. Le calcul reste dans ton navigateur : aucune donnée n'est envoyée.</div>
+      </div>
+      <div class="card sim">
+        <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
+          <div><span class="badge">🧮 Simulateur</span><h3 style="margin:14px 0 0;font-size:21px;letter-spacing:-.02em">Combien pourrais-tu récupérer cette année ?</h3></div>
+          <button id="reset" style="border:1px solid rgba(255,255,255,.1);background:transparent;color:#cbd5e1;border-radius:12px;padding:8px 10px;font-size:12px;cursor:pointer">Réinitialiser</button>
+        </div>
+        <label for="monthly">Budget abonnements par mois <span class="val" id="vmonthly">45 €</span></label>
+        <input id="monthly" type="range" min="5" max="200" step="5" value="45" />
+        <div class="scale"><span>5 €</span><span>200 €</span></div>
+        <label for="share">Part que tu pourrais revoir <span class="val" id="vshare">20 %</span></label>
+        <input id="share" type="range" min="0" max="50" step="5" value="20" />
+        <div class="scale"><span>0 %</span><span>50 %</span></div>
+        <div class="results">
+          <div class="res"><span>Total annuel actuel</span><b id="annual">540 €</b></div>
+          <div class="res green"><span>🐷 Économie potentielle / an</span><b id="save">108 €</b></div>
+        </div>
+        <p class="note">Estimation indicative calculée à partir de tes réglages. SAVELY ne promet aucun montant : l'application repère les doublons et abonnements délaissés à partir de tes vraies données.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <p class="kicker">Sécurité et vie privée</p>
+      <h2>Tes données personnelles restent les tiennes.</h2>
+      <p class="sub">SAVELY est construit sur Supabase avec des règles strictes au niveau de la base et du stockage. Aucune clé secrète n'est exposée dans le navigateur.</p>
+      <div class="secgrid">
+        <div class="card sec"><div class="ficon">🔒</div><h3>Isolation par compte</h3><p>Row Level Security sur chaque table : impossible de lire ou modifier les données d'un autre utilisateur.</p></div>
+        <div class="card sec"><div class="ficon">📄</div><h3>Fichiers privés</h3><p>Tickets, factures et photos vivent dans un espace de stockage privé, accessible uniquement par son propriétaire.</p></div>
+        <div class="card sec"><div class="ficon">🔑</div><h3>Clés côté serveur</h3><p>Les appels à l'IA, les notifications push et le cron passent par des routes serveur protégées.</p></div>
+        <div class="card sec"><div class="ficon">✓</div><h3>Suppression réelle</h3><p>La suppression du compte efface tes données. Tu peux aussi retirer un document ou un achat à tout moment.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <div style="text-align:center"><p class="kicker">FAQ</p><h2>Questions fréquentes</h2></div>
+      <div class="faq">
+        <details><summary>SAVELY est-elle gratuite ?</summary><p>Oui. Créer un compte et utiliser l'application est gratuit. Les notifications push et l'analyse IA sont proposées dès que l'hébergement les active.</p></details>
+        <details><summary>Puis-je l'installer sur mon iPhone ?</summary><p>Oui. SAVELY est une PWA : sur Safari, appuie sur « Partager » puis « Sur l'écran d'accueil ». Sur Android, utilise « Installer l'application » dans Chrome.</p></details>
+        <details><summary>SAVELY connaît-elle la durée légale de garantie de mon pays ?</summary><p>Non, et elle ne l'invente pas. Tu renseignes le type de garantie, la durée et la source. SAVELY calcule ensuite la date de fin à partir de ces informations.</p></details>
+        <details><summary>Quand l'IA analyse-t-elle mes documents ?</summary><p>Uniquement si un fournisseur IA est configuré côté serveur. Sans clé API, le bouton indique « IA non configurée » et la saisie reste manuelle : aucune fausse analyse n'est affichée.</p></details>
+        <details><summary>Mes données sont-elles privées ?</summary><p>Oui. Chaque ligne de la base est protégée par Row Level Security et tes fichiers sont dans un espace privé. Les clés secrètes restent côté serveur.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="card cta">
+        <h2>Reprends le contrôle de tes dépenses dès aujourd'hui.</h2>
+        <p class="sub" style="margin-left:auto;margin-right:auto">Crée ton compte en moins d'une minute, ajoute ton premier abonnement ou ton premier ticket, et laisse SAVELY suivre le reste.</p>
+        <div class="actions"><a class="btn btn-main" href="#simulateur">Essayer le simulateur →</a><a class="btn btn-ghost" href="https://github.com/dev-app91/savely/archive/refs/heads/main.zip">Télécharger le code source</a></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="wrap foot">
+    <a href="#" class="logo" style="font-size:16px"><span class="mark" style="width:28px;height:28px;border-radius:9px">S</span>SAVELY</a>
+    <span>© 2026 SAVELY. Gestion de dépenses personnelles.</span>
+    <a href="https://github.com/dev-app91/savely">Code source sur GitHub</a>
+  </div>
+</footer>
+<script>
+  (function () {
+    var monthly = document.getElementById('monthly');
+    var share = document.getElementById('share');
+    var vmonthly = document.getElementById('vmonthly');
+    var vshare = document.getElementById('vshare');
+    var annual = document.getElementById('annual');
+    var save = document.getElementById('save');
+    var reset = document.getElementById('reset');
+    function fmt(n) { return Math.round(n).toLocaleString('fr-FR') + ' €'; }
+    function update() {
+      var m = Number(monthly.value);
+      var s = Number(share.value);
+      var a = m * 12;
+      vmonthly.textContent = m + ' €';
+      vshare.textContent = s + ' %';
+      annual.textContent = fmt(a);
+      save.textContent = fmt(a * s / 100);
+    }
+    monthly.addEventListener('input', update);
+    share.addEventListener('input', update);
+    reset.addEventListener('click', function () { monthly.value = 45; share.value = 20; update(); });
+    update();
+  })();
+</script>
+</body>
+</html>
