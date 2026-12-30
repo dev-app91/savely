@@ -1,11 +1,11 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Camera, Eye, FileText, ImageIcon, ReceiptText, Search, Sparkles, Trash2, Upload } from "lucide-react";
+import { Camera, Eye, FileText, ImageIcon, ReceiptText, Search, Trash2, Upload } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Field, Input, Modal, PageHeader, Select, Textarea } from "@/components/ui";
 import { createClient } from "@/lib/supabase/client";
-import type { DocumentKind, Purchase, ReceiptExtraction, SavedDocument } from "@/lib/types";
-import { PURCHASE_CATEGORIES, formatCurrency, formatDate, sanitizeFileName, todayISO } from "@/lib/utils";
+import type { DocumentKind, Purchase, SavedDocument } from "@/lib/types";
+import { formatCurrency, formatDate, sanitizeFileName } from "@/lib/utils";
 
 const MAX_SIZE = 10 * 1024 * 1024;
 const ALLOWED = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"];
@@ -13,7 +13,6 @@ const KIND_LABEL: Record<DocumentKind, string> = { receipt: "Ticket", invoice: "
 const KIND_TONE: Record<DocumentKind, "emerald" | "blue" | "slate"> = { receipt: "emerald", invoice: "blue", other: "slate" };
 type Filter = "all" | DocumentKind;
 
-interface ReviewState { documentId: string; purchaseId: string | null; product_name: string; store_name: string; date: string; total: string; category: string; kind: DocumentKind; notes: string; createPurchase: boolean; extraction: ReceiptExtraction; }
 
 export function DocumentsClient({ userId, initialDocuments, purchases, currency }: { userId: string; initialDocuments: SavedDocument[]; purchases: Purchase[]; currency: string }) {
   const [docs, setDocs] = useState<SavedDocument[]>(initialDocuments);
@@ -25,10 +24,6 @@ export function DocumentsClient({ userId, initialDocuments, purchases, currency 
   const [detail, setDetail] = useState<SavedDocument | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [review, setReview] = useState<ReviewState | null>(null);
-  const [savingReview, setSavingReview] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const galleryRef = useRef<HTMLInputElement>(null);
@@ -54,7 +49,7 @@ export function DocumentsClient({ userId, initialDocuments, purchases, currency 
     try {
       const supabase = createClient();
       for (const f of files) {
-        // Classement provisoire selon le format (modifiable ensuite, ou affiné par l'IA sur les images).
+        // Classement provisoire selon le format (modifiable ensuite).
         const kind: DocumentKind = f.type === "application/pdf" ? "invoice" : "receipt";
         const path = `${userId}/imports/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${sanitizeFileName(f.name)}`;
         const { error: upErr } = await supabase.storage.from("documents").upload(path, f, { upsert: false, contentType: f.type });
@@ -98,42 +93,6 @@ export function DocumentsClient({ userId, initialDocuments, purchases, currency 
     } catch { setError("La suppression a échoué. Réessaie."); } finally { setDeletingId(null); }
   }
 
-  async function analyze(doc: SavedDocument) {
-    setAnalyzing(true); setError(null);
-    try {
-      const res = await fetch("/api/ai/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ documentId: doc.id }) });
-      const data = (await res.json()) as { extraction?: ReceiptExtraction; message?: string; error?: string };
-      if (!res.ok || !data.extraction) { setError(data.message || "L'analyse IA n'a pas pu aboutir. Tu peux saisir les informations manuellement."); return; }
-      const ex = data.extraction;
-      const firstItem = ex.items?.[0]?.name ?? "";
-      setReview({ documentId: doc.id, purchaseId: doc.purchase_id, product_name: firstItem || ex.store_name || "Achat", store_name: ex.store_name ?? "", date: ex.document_date ?? doc.document_date ?? todayISO(), total: ex.total !== null && ex.total !== undefined ? String(ex.total) : (doc.amount !== null ? String(doc.amount) : ""), category: ex.category && PURCHASE_CATEGORIES.includes(ex.category) ? ex.category : "Autre", kind: ex.document_kind, notes: [ex.warranty_info ? `Garantie mentionnée : ${ex.warranty_info}` : "", ex.return_policy_info ? `Retour mentionné : ${ex.return_policy_info}` : ""].filter(Boolean).join("\n"), createPurchase: !doc.purchase_id, extraction: ex });
-      const updated = await updateDoc(doc.id, { ai_extract: ex, status: "processed" });
-      if (updated) setDetail(updated);
-    } catch { setError("L'analyse IA a échoué. Tu peux saisir les informations manuellement."); } finally { setAnalyzing(false); }
-  }
-
-  async function confirmReview() {
-    if (!review) return; setReviewError(null);
-    const total = review.total.trim() === "" ? null : Number(review.total.replace(",", "."));
-    if (total !== null && (!Number.isFinite(total) || total < 0)) { setReviewError("Montant total invalide."); return; }
-    if (review.createPurchase && !review.purchaseId && review.product_name.trim().length === 0) { setReviewError("Indique le nom du produit pour créer l'achat."); return; }
-    if (review.createPurchase && !review.purchaseId && !review.date) { setReviewError("Indique la date d'achat."); return; }
-    setSavingReview(true);
-    try {
-      const supabase = createClient();
-      let purchaseId = review.purchaseId;
-      if (review.createPurchase && !purchaseId) {
-        const { data, error: pErr } = await supabase.from("purchases").insert({ user_id: userId, product_name: review.product_name.trim(), store_name: review.store_name.trim() || null, price: total ?? 0, purchase_date: review.date, category: review.category, notes: review.notes.trim() || null }).select("id").single();
-        if (pErr || !data) { setReviewError("Impossible de créer l'achat associé. Réessaie."); return; }
-        purchaseId = (data as { id: string }).id;
-      }
-      const { data, error: dErr } = await supabase.from("documents").update({ kind: review.kind, title: review.store_name.trim() ? `${review.store_name.trim()} — ${review.date}` : review.extraction.store_name ? `${review.extraction.store_name} — ${review.date}` : detail?.title || "Document", store_name: review.store_name.trim() || null, document_date: review.date || null, amount: total, status: "confirmed", ai_extract: review.extraction, purchase_id: purchaseId }).eq("id", review.documentId).eq("user_id", userId).select().single();
-      if (dErr || !data) { setReviewError("Impossible d'enregistrer les informations du document. Réessaie."); return; }
-      setDocs((prev) => prev.map((x) => x.id === review.documentId ? (data as SavedDocument) : x));
-      setDetail(data as SavedDocument); setReview(null); setNotice("Informations vérifiées et enregistrées. Tu peux retrouver l'achat dans la page Achats.");
-    } catch { setReviewError("Une erreur est survenue. Réessaie."); } finally { setSavingReview(false); }
-  }
-
   return (
     <div className="animate-fade-in">
       <PageHeader title="Documents" description="Tickets, factures et justificatifs importés depuis ton téléphone ou en PDF. Stockés dans ton espace privé." action={
@@ -156,7 +115,7 @@ export function DocumentsClient({ userId, initialDocuments, purchases, currency 
       </div>
 
       {docs.length === 0 ? (
-        <EmptyState icon={ReceiptText} title="Aucun document importé" description="Importe une photo de ticket, prends une photo avec ton téléphone ou ajoute un PDF de facture. SAVELY peut ensuite pré-remplir les champs avec l'IA si elle est configurée." action={<Button onClick={() => galleryRef.current?.click()} loading={uploading}><Upload className="h-4 w-4" /> Importer un document</Button>} />
+        <EmptyState icon={ReceiptText} title="Aucun document importé" description="Importe une photo de ticket, prends une photo avec ton téléphone ou ajoute un PDF de facture. Tu peux ensuite compléter ses informations manuellement." action={<Button onClick={() => galleryRef.current?.click()} loading={uploading}><Upload className="h-4 w-4" /> Importer un document</Button>} />
       ) : filtered.length === 0 ? (
         <EmptyState icon={Search} title="Aucun document trouvé" description="Modifie ta recherche ou choisis un autre filtre." action={<Button variant="secondary" onClick={() => { setQuery(""); setFilter("all"); }}>Réinitialiser</Button>} />
       ) : (
@@ -199,15 +158,6 @@ export function DocumentsClient({ userId, initialDocuments, purchases, currency 
               <div className="flex items-end"><Button variant="secondary" className="w-full" onClick={async () => { const v = editTitle.trim(); if (v && v !== detail.title) await updateDoc(detail.id, { title: v }); }}>Enregistrer le titre</Button></div>
             </div>
 
-            <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.06] p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-start gap-2.5"><Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" /><div><p className="text-sm font-medium text-white">Analyse IA du document</p><p className="mt-0.5 text-xs leading-relaxed text-slate-400">Détecte magasin, date, total, articles et mentions de garantie. Tu vérifies et corriges chaque champ avant l&apos;enregistrement.</p></div></div>
-                <Button variant="outline" size="sm" loading={analyzing} disabled={!detail.mime_type?.startsWith("image/")} onClick={() => analyze(detail)} className="shrink-0"><Sparkles className="h-3.5 w-3.5" /> Analyser avec l&apos;IA</Button>
-              </div>
-              {!detail.mime_type?.startsWith("image/") && <p className="mt-2 text-xs text-slate-500">L&apos;analyse IA est disponible uniquement pour les images. Pour un PDF, saisis les champs ci-dessus.</p>}
-              {detail.ai_extract && <p className="mt-3 text-xs text-emerald-200/80">Une analyse existe pour ce document{detail.status === "confirmed" ? " et a été confirmée." : " — elle reste à vérifier et confirmer."}</p>}
-            </div>
-
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
               <Button variant="danger" size="sm" loading={deletingId === detail.id} onClick={() => remove(detail)}><Trash2 className="h-4 w-4" /> Supprimer le document</Button>
               <Button variant="secondary" size="sm" onClick={() => { setDetail(null); setPreviewUrl(null); }}>Fermer</Button>
@@ -216,27 +166,6 @@ export function DocumentsClient({ userId, initialDocuments, purchases, currency 
         )}
       </Modal>
 
-      <Modal open={Boolean(review)} onClose={() => { if (!savingReview) setReview(null); }} title="Vérifier l'analyse IA" description="L'IA peut se tromper. Contrôle et corrige chaque champ avant de l'enregistrer." size="lg" footer={<><Button variant="secondary" onClick={() => setReview(null)} disabled={savingReview}>Annuler</Button><Button onClick={confirmReview} loading={savingReview}>Confirmer et enregistrer</Button></>}>
-        {review && (
-          <div className="space-y-4">
-            {review.extraction.warnings.length > 0 && <div className="rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-xs leading-relaxed text-amber-100"><p className="font-semibold">Points signalés par l&apos;IA :</p><ul className="mt-1 list-disc pl-4">{review.extraction.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></div>}
-            {reviewError && <div role="alert" className="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-200">{reviewError}</div>}
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Magasin détecté" htmlFor="rv-store"><Input id="rv-store" value={review.store_name} onChange={(e) => setReview({ ...review, store_name: e.target.value })} /></Field>
-              <Field label="Date" htmlFor="rv-date"><Input id="rv-date" type="date" value={review.date} onChange={(e) => setReview({ ...review, date: e.target.value })} /></Field>
-              <Field label="Montant total" htmlFor="rv-total"><Input id="rv-total" type="number" min="0" step="0.01" value={review.total} onChange={(e) => setReview({ ...review, total: e.target.value })} /></Field>
-              <Field label="Type de document" htmlFor="rv-kind"><Select id="rv-kind" value={review.kind} onChange={(e) => setReview({ ...review, kind: e.target.value as DocumentKind })}><option value="receipt">Ticket de caisse</option><option value="invoice">Facture</option><option value="other">Autre</option></Select></Field>
-              <Field label="Catégorie" htmlFor="rv-cat"><Select id="rv-cat" value={review.category} onChange={(e) => setReview({ ...review, category: e.target.value })}>{PURCHASE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}</Select></Field>
-              <Field label="Nom du produit" htmlFor="rv-product"><Input id="rv-product" value={review.product_name} onChange={(e) => setReview({ ...review, product_name: e.target.value })} maxLength={160} /></Field>
-            </div>
-            {review.extraction.items.length > 0 && <div><p className="mb-1.5 text-[13px] font-medium text-slate-300">Articles détectés ({review.extraction.items.length})</p><div className="max-h-36 overflow-y-auto rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2"><ul className="divide-y divide-white/[0.05] text-xs">{review.extraction.items.map((it, i) => <li key={i} className="flex justify-between gap-3 py-1.5 text-slate-300"><span>{it.name}</span>{it.price !== null && it.price !== undefined && <span className="text-slate-500">{formatCurrency(Number(it.price), review.extraction.currency || currency)}</span>}</li>)}</ul></div></div>}
-            {(review.extraction.warranty_info || review.extraction.return_policy_info) && <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-xs leading-relaxed text-slate-300"><p className="font-medium text-slate-200">Mentions lues sur le document</p>{review.extraction.warranty_info && <p className="mt-1">Garantie : {review.extraction.warranty_info}</p>}{review.extraction.return_policy_info && <p className="mt-1">Retour : {review.extraction.return_policy_info}</p>}<p className="mt-2 text-slate-500">Recopiées telles quelles. Aucune durée légale n&apos;est déduite : ajoute la garantie ou le retour dans « Garanties & retours » avec ta source.</p></div>}
-            <label className="flex items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 text-sm text-slate-200"><input type="checkbox" checked={review.createPurchase} disabled={Boolean(review.purchaseId)} onChange={(e) => setReview({ ...review, createPurchase: e.target.checked })} className="mt-0.5 h-4 w-4 accent-emerald-500" /><span>Créer un achat avec ces informations{review.purchaseId ? " (déjà lié à un achat)" : ""}</span></label>
-            <Field label="Notes à enregistrer" htmlFor="rv-notes"><Textarea id="rv-notes" value={review.notes} onChange={(e) => setReview({ ...review, notes: e.target.value })} maxLength={1000} /></Field>
-            {review.extraction.confidence !== null && <p className="text-xs text-slate-500">Confiance déclarée par le modèle : {Math.round((review.extraction.confidence ?? 0) * 100)} %. Ce n&apos;est pas une garantie d&apos;exactitude.</p>}
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }

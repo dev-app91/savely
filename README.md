@@ -30,11 +30,10 @@
 - **Tableau de bord** : total mensuel et annuel des abonnements actifs, nombre d'achats, nombre de factures sauvegardées, garanties bientôt expirées, retours proches, notifications récentes, suggestions d'économies, résumé des dépenses par catégorie. Toutes les données viennent du compte connecté (RLS).
 - **Abonnements** : ajout, modification, suppression, prix, fréquence (semaine, mois, trimestre, semestre, an), catégorie, statut, prochaine échéance, dernière utilisation, notes, historique des paiements (ajout/suppression), calcul automatique mensuel et annuel, rappels avant paiement.
 - **Achats** : nom du produit, magasin, prix, date, catégorie, photo produit, ticket, facture, code-barres, notes, recherche. Les fichiers sont envoyés dans un bucket privé.
-- **Documents** : import multiple depuis la galerie, prise de photo avec `capture="environment"`, import PDF, aperçu image/PDF (URL signée temporaire), recherche, filtres Tickets/Factures/Autres, suppression (fichier + ligne), classement provisoire selon le format puis affiné par l'IA ou manuellement.
+- **Documents** : import multiple depuis la galerie, prise de photo avec `capture="environment"`, import PDF, aperçu image/PDF (URL signée temporaire), recherche, filtres Tickets/Factures/Autres, suppression (fichier + ligne), classement provisoire selon le format puis complété manuellement.
 - **Garanties & retours** : garantie légale / commerciale / étendue / non précisée, durée en mois, date de fin calculée à partir des informations fournies, source et lien, confirmation obligatoire de l'utilisateur. Dates limites de retour avec délai en jours ou date directe, politique d'origine (magasin, légal, non précisée), source. Statuts Expirée / Expire bientôt / Active / À compléter. SAVELY **n'invente jamais** de durée légale.
-- **IA (optionnelle)** : analyse d'image de ticket/facture → magasin, date, total, devise, articles, catégorie, mentions de garantie et de retour recopiées telles quelles, type de document, confiance, avertissements. L'utilisateur **vérifie et corrige** chaque champ avant enregistrement (création d'achat liée possible). Pistes d'économies personnalisées sur les abonnements.
 - **Notifications** : génération idempotente côté PostgreSQL des rappels de paiement, retour, garantie, document manquant selon les préférences. Centre de notifications in-app (filtres, marquer lu, tout lire, supprimer), préférences par catégorie et délai. Push web réel via service worker + VAPID + `web-push`, avec gestion des permissions et désactivation.
-- **Promotions & économies** : catalogue filtrable par catégorie, distinction visuelle stricte **Vérifiée** (source + lien obligatoires en base) vs **Exemple de démonstration** vs non vérifiée. Suggestions locales déterministes (doublons, abonnements délaissés > 45 jours, échéances annuelles) calculées sur les vrais montants. CTA IA pour pistes supplémentaires.
+- **Promotions & économies** : catalogue filtrable par catégorie, distinction visuelle stricte **Vérifiée** (source + lien obligatoires en base) vs **Exemple de démonstration** vs non vérifiée. Suggestions locales déterministes (doublons, abonnements délaissés > 45 jours, échéances annuelles) calculées sur les vrais montants.
 - **Paramètres** : profil (nom, devise), préférences de notifications, intervalle de rappel, push, réinitialisation du mot de passe, déconnexion, suppression définitive du compte (avec confirmation texte `SUPPRIMER`, suppression des fichiers et de l'utilisateur auth).
 
 ## Stack technique
@@ -90,15 +89,11 @@ Voir `.env.example`. Récapitulatif :
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | oui | Clé publique anon (protégée par RLS) |
 | `SUPABASE_SERVICE_ROLE_KEY` | recommandée | Cron notifications + suppression de compte. Jamais exposée au navigateur |
 | `NEXT_PUBLIC_SITE_URL` | non | URL publique |
-| `OPENAI_API_KEY` | non | Active réellement l'IA (sans clé : aucune simulation) |
-| `OPENAI_MODEL` | non | Défaut `gpt-4o-mini` |
-| `OPENAI_BASE_URL` | non | Fournisseur compatible OpenAI |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | non | Clé publique push web |
 | `VAPID_PRIVATE_KEY` | non | Clé privée push (serveur) |
 | `VAPID_SUBJECT` | non | `mailto:…` ou URL de contact |
 | `CRON_SECRET` | non | Protège `/api/cron/notifications` |
 
-> Règle d'or : tout ce qui est préfixé `NEXT_PUBLIC_` est visible du navigateur. Ne mets jamais `SUPABASE_SERVICE_ROLE_KEY`, `OPENAI_API_KEY` ni `VAPID_PRIVATE_KEY` dans une variable publique.
 
 ## Migrations SQL
 
@@ -129,12 +124,8 @@ Vérifie ensuite dans **Table Editor** que les tables existent et dans **Authent
 
 ## Intelligence artificielle
 
-- Route serveur : `POST /api/ai/analyze` (corps `{ documentId }`). Le serveur authentifie l'utilisateur, lit la ligne `documents` via RLS, télécharge le fichier privé, l'envoie au fournisseur et renvoie une extraction structurée. **La clé API ne quitte jamais le serveur.**
 - Fournisseur : `lib/ai/provider.ts` définit l'interface `AIProvider` (`analyzeDocument`, `suggestSavings`) et une implémentation compatible OpenAI Chat Completions (vision + `response_format: json_object`). Ajouter Anthropic, Mistral ou un modèle local = une nouvelle implémentation de l'interface.
-- Sans `OPENAI_API_KEY`, `getAIProvider()` retourne `null` et les routes répondent `503 ai_not_configured` avec un message clair. **Aucune analyse n'est simulée.**
 - Formats : JPG, PNG, WebP. PDF et HEIC renvoient un message explicite (saisie manuelle possible).
-- Résultat : jamais enregistré comme vérité. L'utilisateur ouvre « Vérifier l'analyse IA », corrige magasin, date, total, type, catégorie, produit, notes ; coche éventuellement « Créer un achat » ; confirme. Les mentions de garantie/retour sont recopiées telles quelles, sans déduction de durée légale.
-- `POST /api/ai/insights` envoie uniquement les abonnements de l'utilisateur (nom, prix, fréquence, catégorie, statut, dates) et demande des pistes prudentes ; chaque piste est affichée « IA · à vérifier ».
 
 ## Notifications
 
@@ -182,7 +173,6 @@ Vérifie ensuite dans **Table Editor** que les tables existent et dans **Authent
 
 - RLS activé sur les 11 tables ; chaque politique compare `auth.uid()` à la colonne propriétaire. Les vues `receipts` et `invoices` utilisent `security_invoker = true` pour hériter des politiques de `documents`.
 - Catalogue `promotions` en lecture seule pour les utilisateurs ; écriture réservée au `service_role` / administrateur. Contrainte SQL : une promo vérifiée doit avoir `url` et `source_url`, et ne peut pas être à la fois démo et vérifiée.
-- Aucune clé secrète dans le dépôt : seules les variables `NEXT_PUBLIC_*` arrivent au navigateur. `SUPABASE_SERVICE_ROLE_KEY`, `OPENAI_API_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET` sont lus uniquement dans des routes serveur.
 - Suppression de compte : `/api/account/delete` vérifie la session, supprime les fichiers du bucket puis l'utilisateur via l'API admin ; les `ON DELETE CASCADE` effacent toutes les lignes liées.
 - En-têtes de sécurité de base dans `next.config.mjs` (`nosniff`, `Referrer-Policy`, `Permissions-Policy`).
 
@@ -196,7 +186,6 @@ app/
   (app)/                      # espace privé (layout + AppShell)
     dashboard/ subscriptions/ purchases/ documents/
     warranties/ promotions/ notifications/ settings/
-  api/ai/analyze|insights/    # IA serveur
   api/push/subscribe/         # abonnement push
   api/cron/notifications/     # tâche quotidienne
   api/account/delete/         # suppression de compte
@@ -210,12 +199,10 @@ middleware.ts                 # session + protection des routes
 
 ## Limites connues et honnêteté
 
-- **Aucune clé IA n'est fournie** : l'IA reste inactive tant que `OPENAI_API_KEY` n'est pas configurée. Aucune analyse factice n'est affichée.
 - **Push web** : nécessite des clés VAPID et l'accord de l'utilisateur. Le cron Vercel n'est actif qu'après déploiement avec `CRON_SECRET` et `SUPABASE_SERVICE_ROLE_KEY`.
 - **Garanties** : SAVELY ne connaît pas les durées légales par pays et ne les devine pas. Les dates ne sont calculées qu'à partir de la durée ou de la date que tu fournis et que tu confirmes.
 - **Promotions** : le dépôt ne contient que des exemples de démonstration clairement étiquetés. Aucun marchand partenaire ni code réel n'est inventé. Pour publier de vraies offres vérifiées, insère des lignes avec `is_verified = true`, `url`, `source_url` via le service role.
 - **Suppression de compte** requiert `SUPABASE_SERVICE_ROLE_KEY`.
-- **PDF/HEIC** ne sont pas analysés par l'IA (images JPG/PNG/WebP uniquement) ; la saisie manuelle reste disponible.
 - Le build n'est pas exécuté dans l'environnement de rédaction ; lance `npm install && npm run typecheck && npm run build` localement ou laisse Vercel builder pour confirmer.
 
 ---
