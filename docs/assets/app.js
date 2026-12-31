@@ -1,10 +1,8 @@
-
-/* ===== 01-utils.js ===== */
 /* SAVELY 2 — socle : constantes, icônes, formats, utilitaires */
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '2.1.1';
+  S.APP_VERSION = '2.1.2';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -318,7 +316,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 02-state.js ===== */
 /* SAVELY 2 — état local, migration des anciennes données et calculs métier */
 (function (S) {
   'use strict';
@@ -628,7 +625,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 02b-accounts.js ===== */
 /* SAVELY 2.1 — comptes locaux sécurisés, session, écran d'accès et gestion du compte */
 (function (S) {
   'use strict';
@@ -892,6 +888,8 @@
   };
 
   S.accountsAfterLogin = function (message) {
+    var strayToasts = document.querySelector('body > #toasts');
+    if (strayToasts) strayToasts.remove();
     var auth = document.getElementById('authScreen');
     if (auth) {
       auth.classList.add('auth-leave');
@@ -931,6 +929,7 @@
     var existing = document.getElementById('authScreen');
     if (existing) existing.remove();
     var app = document.getElementById('app'); if (app) app.innerHTML = '';
+    try { var basePath = new URL('./', location.href).pathname; if (location.pathname !== basePath) history.replaceState(null, '', basePath + location.search + location.hash); } catch (eUrl) {}
     document.body.classList.add('no-scroll');
     var accounts = S.accountsList();
     var legacy = S.accountsLegacy();
@@ -988,7 +987,7 @@
         panel.innerHTML =
           (accounts.length ? '<div class="auth-saved-note">' + S.icon('hard-drive', 14) + ' ' + accounts.length + ' ' + S.plural(accounts.length, 'compte local enregistré', 'comptes locaux enregistrés') + ' sur cet appareil</div>' : '') +
           '<form id="loginForm" class="auth-form" novalidate autocomplete="on">' +
-            '<div class="field"><label for="loginEmail">Adresse e-mail</label><input class="input" id="loginEmail" type="email" inputmode="email" autocomplete="username" placeholder="toi@exemple.fr" required></div>' +
+            '<div class="field"><label for="loginEmail">Adresse e-mail</label><input class="input" id="loginEmail" type="email" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="toi@exemple.fr" required></div>' +
             '<div class="field"><label for="loginPassword">Mot de passe</label><div class="pwd-wrap"><input class="input" id="loginPassword" type="password" autocomplete="current-password" placeholder="Ton mot de passe" required><button type="button" class="pwd-toggle" aria-label="Afficher le mot de passe">' + S.icon('eye', 17) + '</button></div></div>' +
             '<div class="auth-error" id="authError" role="alert" hidden></div>' +
             '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('log-in', 17) + ' Se connecter</button>' +
@@ -1164,7 +1163,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 03-ui.js ===== */
 /* SAVELY 2 — composants d'interface : feuilles modales, toasts, confirmation, installation */
 (function (S) {
   'use strict';
@@ -1190,7 +1188,11 @@
 
   S.toast = function (message, type) {
     var root = document.getElementById('toasts');
-    if (!root) return;
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'toasts'; root.className = 'toasts'; root.setAttribute('aria-live', 'polite');
+      document.body.appendChild(root);
+    }
     var el = document.createElement('div');
     el.className = 'toast' + (type === 'error' ? ' error' : '');
     el.setAttribute('role', 'status');
@@ -1336,7 +1338,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 04-media.js ===== */
 /* SAVELY 2 — stockage des fichiers dans l'appareil (IndexedDB) et sauvegardes */
 (function (S) {
   'use strict';
@@ -1565,7 +1566,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 05-shell.js ===== */
 /* SAVELY 2 — coquille de l'application, navigation, recherche globale, actions */
 (function (S) {
   'use strict';
@@ -1776,7 +1776,6 @@
   S.actions['install-app'] = function () { S.installApp(); };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 10-dashboard.js ===== */
 /* SAVELY 2 — tableau de bord */
 (function (S) {
   'use strict';
@@ -1918,22 +1917,7 @@
       html += '<p class="footer-note">SAVELY enregistre Tes données uniquement sur cet appareil. Rien n’est envoyé à un serveur.</p>';
       return html;
     },
-    mount: function (view) {
-      var el = view.querySelector('[data-countup]');
-      if (!el) return;
-      var target = Number(el.getAttribute('data-countup')) || 0;
-      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (reduce || target <= 0) return;
-      var start = null, dur = 700;
-      function step(ts) {
-        if (start === null) start = ts;
-        var p = Math.min(1, (ts - start) / dur);
-        var eased = 1 - Math.pow(1 - p, 3);
-        el.textContent = S.money(target * eased);
-        if (p < 1) requestAnimationFrame(step); else el.textContent = S.money(target);
-      }
-      requestAnimationFrame(step);
-    }
+    mount: function (view) {}
   };
 
   S.actions['dismiss-install'] = function () {
@@ -1943,7 +1927,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 11-subscriptions.js ===== */
 /* SAVELY 2 — abonnements : liste, ajout, édition, fiche, paiements */
 (function (S) {
   'use strict';
@@ -2401,7 +2384,6 @@
   S.actions['reset-sub-filters'] = function () { query = ''; statusFilter = 'all'; categoryFilter = 'all'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 12-purchases.js ===== */
 /* SAVELY 2 — achats : liste, ajout, édition, fiche, justificatif lié */
 (function (S) {
   'use strict';
@@ -2639,7 +2621,6 @@
   S.actions['reset-pur-filters'] = function () { query = ''; categoryFilter = 'all'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 13-documents.js ===== */
 /* SAVELY 2 — documents : import, aperçu, classement, suppression */
 (function (S) {
   'use strict';
@@ -2913,7 +2894,6 @@
   S.actions['reset-doc-filters'] = function () { query = ''; categoryFilter = 'all'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 14-warranties.js ===== */
 /* SAVELY 2 — garanties et retours : suivi des dates limites */
 (function (S) {
   'use strict';
@@ -3200,7 +3180,6 @@
   S.actions['reset-war-filters'] = function () { query = ''; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 15-promotions.js ===== */
 /* SAVELY 2 — promotions, bons plans et suggestions d'économies */
 (function (S) {
   'use strict';
@@ -3311,21 +3290,6 @@
       if (search) search.addEventListener('input', S.debounce(function () { query = search.value; var pos = search.selectionStart; S.refresh(); var next = document.getElementById('promoSearch'); if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (e) {} } }, 220));
       if (clear) clear.addEventListener('click', function () { query = ''; S.refresh(); });
 
-      var el = view.querySelector('[data-countup]');
-      if (el) {
-        var target = Number(el.getAttribute('data-countup')) || 0;
-        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!reduce && target > 0) {
-          var start = null, dur = 700;
-          var step = function (ts) {
-            if (start === null) start = ts;
-            var p = Math.min(1, (ts - start) / dur), eased = 1 - Math.pow(1 - p, 3);
-            el.textContent = S.money(target * eased);
-            if (p < 1) requestAnimationFrame(step); else el.textContent = S.money(target);
-          };
-          requestAnimationFrame(step);
-        }
-      }
       if (pendingOpen) { var id = pendingOpen; pendingOpen = null; clearUrlParams(); setTimeout(function () { openPromoDetail(id); }, 60); }
       else if (pendingNew) { pendingNew = false; clearUrlParams(); setTimeout(function () { openPromoForm(); }, 60); }
     }
@@ -3442,7 +3406,6 @@
   S.actions['reset-promo-filters'] = function () { query = ''; promoFilter = 'all'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 16-notifications.js ===== */
 /* SAVELY 2 — rappels : génération locale, centre de notifications */
 (function (S) {
   'use strict';
@@ -3606,7 +3569,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 17-settings.js ===== */
 /* SAVELY 2 — paramètres, rappels, notifications, installation, sauvegardes */
 (function (S) {
   'use strict';
@@ -3821,7 +3783,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* ===== 99-boot.js ===== */
 /* SAVELY 2.1 — démarrage, session de compte et service worker hors ligne */
 (function (S) {
   'use strict';
