@@ -1,9 +1,9 @@
 /* SAVELY 2 — service worker : application hors ligne */
-const VERSION = 'savely-v2.1.2';
+const VERSION = 'savely-v2.1.3';
 const CORE = [
   './', './index.html', './abonnements.html', './achats.html', './documents.html', './garanties.html',
   './promotions.html', './notifications.html', './parametres.html', './404.html',
-  './assets/app.css?v=2.1.2', './assets/app.js?v=2.1.2', './manifest.webmanifest?v=2.1.2', './favicon.ico',
+  './assets/app.css?v=2.1.3', './assets/app.js?v=2.1.3', './manifest.webmanifest?v=2.1.3', './favicon.ico',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 

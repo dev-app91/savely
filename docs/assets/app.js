@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '2.1.2';
+  S.APP_VERSION = '2.1.3';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -633,6 +633,8 @@
   S.SESSION_KEY = 'savely:session:v1';
   S.actions = S.actions || {};
   var PBKDF2_ITERATIONS = 180000;
+  S.MAIL_CONFIG = { serviceId: 'service_qm0hgbm', templateId: 'template_yi2w58i', publicKey: 'A0T2u6a5GQxQhLbE5' };
+  var MAIL_ENDPOINT = 'https://api.emailjs.com/api/v1.0/email/send';
 
   function readJSON(key, fallback) {
     try {
@@ -673,6 +675,46 @@
     window.crypto.getRandomValues(a);
     return b64(a);
   }
+  function mailConfigured() {
+    var c = S.MAIL_CONFIG || {};
+    return !!(c.serviceId && c.templateId && c.publicKey);
+  }
+
+  S.verificationCode = function () {
+    var a = new Uint32Array(1);
+    if (!(window.crypto && window.crypto.getRandomValues)) throw new Error('Génération sécurisée du code indisponible sur ce navigateur.');
+    window.crypto.getRandomValues(a);
+    return String(a[0] % 1000000).padStart(6, '0');
+  };
+
+  S.sendVerificationEmail = async function (email, name, code) {
+    if (!mailConfigured()) throw new Error('Le service d’envoi d’e-mails n’est pas configuré.');
+    var payload = {
+      service_id: S.MAIL_CONFIG.serviceId,
+      template_id: S.MAIL_CONFIG.templateId,
+      user_id: S.MAIL_CONFIG.publicKey,
+      template_params: { to_email: email, email: email, name: name, to_name: name, code: code, passcode: code, time: '15 minutes' }
+    };
+    var res;
+    try {
+      res = await fetch(MAIL_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    } catch (e) {
+      throw new Error('Impossible de joindre le service d’envoi. Vérifie ta connexion Internet puis réessaie.');
+    }
+    if (!res.ok) {
+      var detail = '';
+      try { detail = (await res.text()).slice(0, 180); } catch (e2) {}
+      console.warn('SAVELY mail error', res.status, detail);
+      if (res.status === 429) throw new Error('Trop d’e-mails envoyés pour le moment. Réessaie dans quelques minutes.');
+      throw new Error('L’e-mail de vérification n’a pas pu être envoyé. Vérifie l’adresse e-mail puis réessaie.');
+    }
+    return true;
+  };
+
 
   S.accountsList = function () {
     var list = readJSON(S.ACCOUNTS_KEY, []);
@@ -725,7 +767,7 @@
     S.account = acc;
   };
 
-  S.accountsCreate = async function (opts) {
+  S.accountsPrepare = async function (opts) {
     opts = opts || {};
     var name = String(opts.name || '').trim().slice(0, 40);
     var email = normEmail(opts.email);
@@ -747,7 +789,12 @@
     state.profile.name = name;
     state.profile.currency = currency;
     state.createdAt = state.createdAt || now;
-    var key = S.stateStorageKey(acc.id);
+    return { acc: acc, state: state, key: S.stateStorageKey(acc.id), legacy: legacy };
+  };
+
+  S.accountsFinalize = function (prep) {
+    var acc = prep.acc, state = prep.state, key = prep.key, legacy = prep.legacy, now = acc.createdAt;
+    var list = S.accountsList();
     try { localStorage.setItem(key, JSON.stringify(state)); }
     catch (e) { throw new Error('Impossible d’enregistrer les données du compte : stockage du navigateur plein ou indisponible.'); }
     list.push(acc);
@@ -765,6 +812,10 @@
     S.state = state;
     try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: acc.id, startedAt: now, lastSeenAt: now })); } catch (e4) {}
     return acc;
+  };
+
+  S.accountsCreate = async function (opts) {
+    return S.accountsFinalize(await S.accountsPrepare(opts));
   };
 
   S.accountsAuthenticate = async function (email, password) {
@@ -888,6 +939,7 @@
   };
 
   S.accountsAfterLogin = function (message) {
+    S._pendingSignup = null;
     var strayToasts = document.querySelector('body > #toasts');
     if (strayToasts) strayToasts.remove();
     var auth = document.getElementById('authScreen');
@@ -935,6 +987,7 @@
     var legacy = S.accountsLegacy();
     var legacyName = legacy && legacy.profile && legacy.profile.name ? legacy.profile.name : '';
     var legacyCurrency = legacy && legacy.profile && legacy.profile.currency ? legacy.profile.currency : 'EUR';
+    var signupDraftEmail = '';
     var el = document.createElement('div');
     el.className = 'auth-screen';
     el.id = 'authScreen';
@@ -976,6 +1029,7 @@
     var tabs = el.querySelectorAll('[data-auth-tab]');
 
     function setTab(tab) {
+      var tabsWrap = el.querySelector('.auth-tabs'); if (tabsWrap) tabsWrap.style.display = '';
       tabs.forEach(function (b) {
         var on = b.getAttribute('data-auth-tab') === tab;
         b.classList.toggle('active', on);
@@ -1001,13 +1055,13 @@
           '<form id="signupForm" class="auth-form" novalidate autocomplete="on">' +
             '<div class="form-grid two"><div class="field"><label for="signupName">Prénom</label><input class="input" id="signupName" type="text" maxlength="40" autocomplete="given-name" placeholder="Ex. Alex" value="' + S.esc(legacyName) + '" required><span class="field-error" data-auth-err="name">2 caractères minimum.</span></div>' +
             '<div class="field"><label for="signupCurrency">Devise</label><select class="select" id="signupCurrency">' + S.CURRENCIES.map(function (c) { return '<option value="' + c.code + '"' + (c.code === legacyCurrency ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div></div>' +
-            '<div class="field"><label for="signupEmail">Adresse e-mail</label><input class="input" id="signupEmail" type="email" inputmode="email" autocomplete="email" placeholder="toi@exemple.fr" required><span class="field-error" data-auth-err="email">Saisis une adresse e-mail valide.</span></div>' +
+            '<div class="field"><label for="signupEmail">Adresse e-mail</label><input class="input" id="signupEmail" type="email" inputmode="email" autocomplete="email" placeholder="toi@exemple.fr" value="' + S.esc(signupDraftEmail) + '" required><span class="field-error" data-auth-err="email">Saisis une adresse e-mail valide.</span></div>' +
             '<div class="field"><label for="signupPassword">Mot de passe</label><div class="pwd-wrap"><input class="input" id="signupPassword" type="password" autocomplete="new-password" placeholder="8 caractères minimum" required><button type="button" class="pwd-toggle" aria-label="Afficher le mot de passe">' + S.icon('eye', 17) + '</button></div><div class="pwd-meter" id="pwdMeter"><i></i><i></i><i></i><i></i><span id="pwdLabel">8 caractères minimum</span></div><span class="field-error" data-auth-err="password">8 caractères minimum.</span></div>' +
             '<div class="field"><label for="signupConfirm">Confirmer le mot de passe</label><input class="input" id="signupConfirm" type="password" autocomplete="new-password" placeholder="Répète ton mot de passe" required><span class="field-error" data-auth-err="confirm">Les mots de passe ne correspondent pas.</span></div>' +
             '<div class="auth-error" id="authError" role="alert" hidden></div>' +
             '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('user-plus', 17) + ' Créer mon compte</button>' +
           '</form>' +
-          '<div class="auth-links"><span>' + S.icon('info', 12) + ' Aucun e-mail de confirmation n’est envoyé</span></div>';
+          '<div class="auth-links"><span>' + S.icon('mail', 12) + ' Un code de vérification à 6 chiffres te sera envoyé par e-mail</span></div>';
       }
       bindPanel(tab);
     }
@@ -1076,8 +1130,13 @@
           var btn = sf.querySelector('.auth-submit'); if (btn.disabled) return;
           var original = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Création du compte…';
           try {
-            var acc = await S.accountsCreate({ name: name, email: email, password: pwd, currency: cur });
-            S.accountsAfterLogin('Bienvenue, ' + acc.name + ' ! Ton compte est prêt.');
+            btn.innerHTML = '<span class="spinner"></span> Préparation du compte…';
+            var prep = await S.accountsPrepare({ name: name, email: email, password: pwd, currency: cur });
+            btn.innerHTML = '<span class="spinner"></span> Envoi du code…';
+            var code = S.verificationCode();
+            await S.sendVerificationEmail(prep.acc.email, prep.acc.name, code);
+            S._pendingSignup = { prep: prep, code: code, expiresAt: Date.now() + 15 * 60 * 1000, attempts: 0, sentAt: Date.now(), resendAt: Date.now() + 30000, email: prep.acc.email, name: prep.acc.name, currency: cur };
+            renderVerifyStep();
           } catch (err) {
             btn.disabled = false; btn.innerHTML = original;
             showError(err && err.message ? err.message : 'Création impossible.');
@@ -1086,7 +1145,86 @@
       }
     }
 
-    tabs.forEach(function (b) { b.addEventListener('click', function () { setTab(b.getAttribute('data-auth-tab')); }); });
+    function renderVerifyStep() {
+      var pending = S._pendingSignup;
+      if (!pending) { setTab('signup'); return; }
+      var tabsWrap = el.querySelector('.auth-tabs'); if (tabsWrap) tabsWrap.style.display = 'none';
+      titleEl.textContent = 'Vérifie ton e-mail';
+      subEl.textContent = 'Une dernière étape pour sécuriser ton compte.';
+      panel.innerHTML =
+        '<div class="otp-intro"><span class="otp-icon">' + S.icon('mail', 24) + '</span><div><strong>Code envoyé</strong><span>Un e-mail contenant un code à 6 chiffres vient de partir vers</span><b>' + S.esc(pending.email) + '</b></div></div>' +
+        '<form id="verifyForm" class="auth-form" novalidate autocomplete="off">' +
+          '<div class="field"><label for="verifyCode">Code de vérification</label><input class="input otp-input" id="verifyCode" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-describedby="verifyHint" required></div>' +
+          '<div class="auth-error" id="verifyError" role="alert" hidden></div>' +
+          '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('shield-check', 17) + ' Vérifier et créer mon compte</button>' +
+        '</form>' +
+        '<div class="otp-meta" id="verifyHint">' + S.icon('clock', 13) + '<span>Code valable 15 minutes. Vérifie aussi tes courriers indésirables.</span></div>' +
+        '<div class="otp-actions"><button type="button" class="link-btn" id="resendCode">Renvoyer le code</button><span class="sep-dot">•</span><button type="button" class="link-btn" id="changeSignup">Modifier l’adresse</button></div>';
+      var vf = panel.querySelector('#verifyForm');
+      var inp = panel.querySelector('#verifyCode');
+      var vErr = panel.querySelector('#verifyError');
+      var vBtn = panel.querySelector('.auth-submit');
+      function vShow(msg) { vErr.textContent = msg; vErr.hidden = false; }
+      function vClear() { vErr.hidden = true; vErr.textContent = ''; }
+      inp.addEventListener('input', function () {
+        inp.value = inp.value.replace(/\D/g, '').slice(0, 6);
+        inp.classList.remove('invalid'); vClear();
+      });
+      vf.addEventListener('submit', async function (e) {
+        e.preventDefault(); vClear();
+        var cur = S._pendingSignup;
+        if (!cur) { setTab('signup'); return; }
+        var val = inp.value.replace(/\D/g, '');
+        if (val.length !== 6) { inp.classList.add('invalid'); vShow('Saisis les 6 chiffres du code reçu par e-mail.'); inp.focus(); return; }
+        if (Date.now() > cur.expiresAt) { vShow('Ce code a expiré. Clique sur « Renvoyer le code » pour en recevoir un nouveau.'); return; }
+        if (cur.attempts >= 5) { vShow('Trop de tentatives. Clique sur « Renvoyer le code » pour recevoir un nouveau code.'); return; }
+        if (val !== cur.code) {
+          cur.attempts++;
+          inp.classList.add('invalid');
+          var left = 5 - cur.attempts;
+          vShow(left > 0 ? 'Code incorrect. Il te reste ' + left + ' ' + (left > 1 ? 'tentatives' : 'tentative') + '.' : 'Trop de tentatives. Clique sur « Renvoyer le code » pour recevoir un nouveau code.');
+          inp.select(); return;
+        }
+        if (vBtn.disabled) return;
+        var original = vBtn.innerHTML; vBtn.disabled = true; vBtn.innerHTML = '<span class="spinner"></span> Vérification…';
+        try {
+          if (S.accountsByEmail(cur.email)) throw new Error('Un compte utilise déjà cette adresse e-mail sur cet appareil.');
+          var acc = S.accountsFinalize(cur.prep);
+          S._pendingSignup = null;
+          S.accountsAfterLogin('Bienvenue, ' + acc.name + ' ! Ton e-mail est vérifié et ton compte est prêt.');
+        } catch (ex) {
+          vBtn.disabled = false; vBtn.innerHTML = original;
+          vShow(ex && ex.message ? ex.message : 'Impossible de créer le compte.');
+        }
+      });
+      var resend = panel.querySelector('#resendCode');
+      resend.addEventListener('click', async function () {
+        var cur = S._pendingSignup;
+        if (!cur) { setTab('signup'); return; }
+        vClear();
+        if (Date.now() < cur.resendAt) { vShow('Patiente encore ' + Math.ceil((cur.resendAt - Date.now()) / 1000) + ' s avant de demander un nouveau code.'); return; }
+        if (resend.disabled) return;
+        resend.disabled = true; resend.innerHTML = '<span class="spinner"></span> Envoi…';
+        try {
+          var nextCode = S.verificationCode();
+          await S.sendVerificationEmail(cur.email, cur.name, nextCode);
+          cur.code = nextCode; cur.expiresAt = Date.now() + 15 * 60 * 1000; cur.attempts = 0; cur.sentAt = Date.now(); cur.resendAt = Date.now() + 30000;
+          inp.value = ''; inp.classList.remove('invalid');
+          S.toast('Un nouveau code vient d’être envoyé.');
+        } catch (ex) { vShow(ex && ex.message ? ex.message : 'Envoi impossible.'); }
+        if (resend.isConnected) { resend.disabled = false; resend.innerHTML = 'Renvoyer le code'; }
+      });
+      var change = panel.querySelector('#changeSignup');
+      change.addEventListener('click', function () {
+        var cur = S._pendingSignup;
+        if (cur) { legacyName = cur.name; legacyCurrency = cur.currency; signupDraftEmail = cur.email; }
+        S._pendingSignup = null;
+        setTab('signup');
+      });
+      inp.focus();
+    }
+
+    tabs.forEach(function (b) { b.addEventListener('click', function () { S._pendingSignup = null; signupDraftEmail = ''; setTab(b.getAttribute('data-auth-tab')); }); });
     setTab(accounts.length ? 'login' : 'signup');
   };
 
