@@ -4,7 +4,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '2.1.0';
+  S.APP_VERSION = '2.1.1';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -2188,7 +2188,7 @@
     var kw = /prochain|prochaine|renouvel|r[eé]abonn|next\s+payment|renews|se\s+termine|fin\s+d.essai|trial\s+ends/i;
     var re = /(\d{4})-(\d{2})-(\d{2})|(\d{2})[\/.-](\d{2})[\/.-](\d{4})/g, m;
     while ((m = re.exec(text))) {
-      var iso = m[1] ? m[1] + '-' + m[2] + '-' + m[3] : m[5] + '-' + m[4] + '-' + m[6];
+      var iso = m[1] ? m[1] + '-' + m[2] + '-' + m[3] : m[6] + '-' + m[5] + '-' + m[4];
       var around = text.slice(Math.max(0, m.index - 90), Math.min(text.length, m.index + 90));
       if (kw.test(around) && S.parseISO(iso)) {
         var d = S.diffDays(S.todayISO(), iso);
