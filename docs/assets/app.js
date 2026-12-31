@@ -4,7 +4,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '2.0.0';
+  S.APP_VERSION = '2.1.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -112,6 +112,13 @@
     'circle-help': '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
     play: '<polygon points="6 3 20 12 6 21 6 3"/>',
     square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
+    mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+    key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+    'user-plus': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>',
+    'log-in': '<path d="m10 17 5-5-5-5"/><path d="M15 12H3"/><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>',
+    'log-out': '<path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>',
+    'shield-check': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+    'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
     'circle-dot': '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
     'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>'
   };
@@ -311,7 +318,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 02-state.js ===== */
 /* SAVELY 2 — état local, migration des anciennes données et calculs métier */
 (function (S) {
@@ -416,8 +422,9 @@
 
   S.loadState = function () {
     var loaded = null;
+    var storeKey = S.activeStorageKey || S.STORAGE_KEY;
     try {
-      var raw = localStorage.getItem(S.STORAGE_KEY);
+      var raw = localStorage.getItem(storeKey);
       if (raw) loaded = S.normalizeState(JSON.parse(raw));
     } catch (e) { loaded = null; }
     if (!loaded) {
@@ -425,7 +432,7 @@
       loaded = migrated || S.defaultState();
       if (migrated) {
         try {
-          localStorage.setItem(S.STORAGE_KEY, JSON.stringify(loaded));
+          localStorage.setItem(storeKey, JSON.stringify(loaded));
           localStorage.removeItem(S.OLD_SUBS_KEY);
           localStorage.removeItem(S.OLD_PURCHASES_KEY);
         } catch (e) {}
@@ -437,7 +444,7 @@
 
   S.save = function () {
     try {
-      localStorage.setItem(S.STORAGE_KEY, JSON.stringify(S.state));
+      localStorage.setItem(S.activeStorageKey || S.STORAGE_KEY, JSON.stringify(S.state));
       return true;
     } catch (e) {
       if (S.toast) S.toast('Stockage plein ou indisponible : impossible d’enregistrer.', 'error');
@@ -621,6 +628,541 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
+/* ===== 02b-accounts.js ===== */
+/* SAVELY 2.1 — comptes locaux sécurisés, session, écran d'accès et gestion du compte */
+(function (S) {
+  'use strict';
+
+  S.ACCOUNTS_KEY = 'savely:accounts:v1';
+  S.SESSION_KEY = 'savely:session:v1';
+  S.actions = S.actions || {};
+  var PBKDF2_ITERATIONS = 180000;
+
+  function readJSON(key, fallback) {
+    try {
+      var raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (e) { return fallback; }
+  }
+  function normEmail(value) { return String(value == null ? '' : value).trim().toLowerCase(); }
+  function validEmail(email) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email); }
+  function b64(bytes) {
+    var s = '';
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s);
+  }
+  function fromB64(str) {
+    var bin = atob(str), arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+  function sameHash(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+  }
+  function derivePassword(password, saltB64, iterations) {
+    if (!(window.crypto && window.crypto.subtle && window.TextEncoder)) {
+      return Promise.reject(new Error('Connexion sécurisée indisponible : ouvre SAVELY en HTTPS pour créer ou ouvrir un compte.'));
+    }
+    var subtle = window.crypto.subtle;
+    var enc = new TextEncoder();
+    return subtle.importKey('raw', enc.encode(String(password)), { name: 'PBKDF2' }, false, ['deriveBits']).then(function (key) {
+      return subtle.deriveBits({ name: 'PBKDF2', salt: fromB64(saltB64), iterations: Number(iterations) || PBKDF2_ITERATIONS, hash: 'SHA-256' }, key, 256);
+    }).then(function (bits) { return b64(new Uint8Array(bits)); });
+  }
+  function makeSalt() {
+    var a = new Uint8Array(16);
+    window.crypto.getRandomValues(a);
+    return b64(a);
+  }
+
+  S.accountsList = function () {
+    var list = readJSON(S.ACCOUNTS_KEY, []);
+    return Array.isArray(list) ? list.filter(function (a) { return a && a.id && a.email && a.salt && a.hash; }) : [];
+  };
+  S.accountsSaveList = function (list) {
+    try { localStorage.setItem(S.ACCOUNTS_KEY, JSON.stringify(list)); }
+    catch (e) { throw new Error('Stockage impossible : le navigateur refuse d’enregistrer le compte.'); }
+  };
+  S.accountsByEmail = function (email) {
+    var e = normEmail(email);
+    return S.accountsList().filter(function (a) { return normEmail(a.email) === e; })[0] || null;
+  };
+  S.accountsById = function (id) {
+    return S.accountsList().filter(function (a) { return a.id === id; })[0] || null;
+  };
+  S.stateStorageKey = function (accountId) { return S.STORAGE_KEY + ':user:' + accountId; };
+  S.accountsCurrent = function () { return S.account || null; };
+  S.accountsLegacy = function () {
+    try {
+      var raw = localStorage.getItem(S.STORAGE_KEY);
+      if (!raw) return null;
+      var parsed = S.normalizeState(JSON.parse(raw));
+      var has = parsed.onboarded || parsed.subscriptions.length || parsed.purchases.length || parsed.documents.length || parsed.warranties.length || parsed.returns.length || parsed.promos.length;
+      return has ? parsed : null;
+    } catch (e) { return null; }
+  };
+  S.passwordScore = function (p) {
+    p = String(p || '');
+    var score = 0;
+    if (p.length >= 8) score++;
+    if (p.length >= 12) score++;
+    if (/[a-z]/.test(p) && /[A-Z]/.test(p)) score++;
+    if (/[0-9]/.test(p) && /[^A-Za-z0-9]/.test(p)) score++;
+    return Math.min(4, score);
+  };
+  S.passwordScoreLabel = function (p) {
+    if (!p) return '8 caractères minimum';
+    var n = S.passwordScore(p);
+    return ['Trop court', 'Faible', 'Correct', 'Solide', 'Très solide'][n];
+  };
+
+  S.accountsSyncName = function (name) {
+    if (!S.account) return;
+    var list = S.accountsList(), acc = list.filter(function (a) { return a.id === S.account.id; })[0];
+    if (!acc) return;
+    acc.name = String(name || '').trim().slice(0, 40);
+    acc.updatedAt = Date.now();
+    S.accountsSaveList(list);
+    S.account = acc;
+  };
+
+  S.accountsCreate = async function (opts) {
+    opts = opts || {};
+    var name = String(opts.name || '').trim().slice(0, 40);
+    var email = normEmail(opts.email);
+    var pass = String(opts.password || '');
+    var currency = String(opts.currency || 'EUR');
+    if (name.length < 2) throw new Error('Indique ton prénom (2 caractères minimum).');
+    if (!validEmail(email)) throw new Error('Saisis une adresse e-mail valide.');
+    if (pass.length < 8) throw new Error('Le mot de passe doit contenir au moins 8 caractères.');
+    var list = S.accountsList();
+    if (list.some(function (a) { return normEmail(a.email) === email; })) throw new Error('Un compte utilise déjà cette adresse e-mail sur cet appareil.');
+    if (!S.CURRENCIES.some(function (c) { return c.code === currency; })) currency = 'EUR';
+    var salt = makeSalt();
+    var hash = await derivePassword(pass, salt, PBKDF2_ITERATIONS);
+    var now = Date.now();
+    var acc = { id: S.uid('acc'), name: name, email: email, salt: salt, hash: hash, iterations: PBKDF2_ITERATIONS, createdAt: now, lastLoginAt: now, updatedAt: now };
+    var legacy = S.accountsLegacy();
+    var state = S.normalizeState(legacy || S.defaultState());
+    state.onboarded = true;
+    state.profile.name = name;
+    state.profile.currency = currency;
+    state.createdAt = state.createdAt || now;
+    var key = S.stateStorageKey(acc.id);
+    try { localStorage.setItem(key, JSON.stringify(state)); }
+    catch (e) { throw new Error('Impossible d’enregistrer les données du compte : stockage du navigateur plein ou indisponible.'); }
+    list.push(acc);
+    try { S.accountsSaveList(list); }
+    catch (e) { try { localStorage.removeItem(key); } catch (e2) {} throw e; }
+    if (legacy) {
+      try {
+        localStorage.removeItem(S.STORAGE_KEY);
+        localStorage.removeItem(S.OLD_SUBS_KEY);
+        localStorage.removeItem(S.OLD_PURCHASES_KEY);
+      } catch (e3) {}
+    }
+    S.account = acc;
+    S.activeStorageKey = key;
+    S.state = state;
+    try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: acc.id, startedAt: now, lastSeenAt: now })); } catch (e4) {}
+    return acc;
+  };
+
+  S.accountsAuthenticate = async function (email, password) {
+    var e = normEmail(email), list = S.accountsList();
+    var acc = list.filter(function (a) { return normEmail(a.email) === e; })[0];
+    var generic = 'E-mail ou mot de passe incorrect.';
+    if (!acc) throw new Error(generic);
+    var hash = await derivePassword(password, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
+    if (!sameHash(hash, acc.hash)) throw new Error(generic);
+    acc.lastLoginAt = Date.now();
+    acc.updatedAt = Date.now();
+    S.accountsSaveList(list);
+    S.account = acc;
+    S.activeStorageKey = S.stateStorageKey(acc.id);
+    try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: acc.id, startedAt: Date.now(), lastSeenAt: Date.now() })); } catch (e2) {}
+    S.loadState();
+    if (!S.state.onboarded) {
+      S.state.onboarded = true;
+      if (!S.state.profile.name) S.state.profile.name = acc.name || '';
+      S.save();
+    }
+    return acc;
+  };
+
+  S.accountsResume = function () {
+    var sess = readJSON(S.SESSION_KEY, null);
+    if (!sess || !sess.accountId) return null;
+    var acc = S.accountsById(sess.accountId);
+    if (!acc) { try { localStorage.removeItem(S.SESSION_KEY); } catch (e) {} return null; }
+    S.account = acc;
+    S.activeStorageKey = S.stateStorageKey(acc.id);
+    S.loadState();
+    if (!S.state.onboarded) {
+      S.state.onboarded = true;
+      if (!S.state.profile.name) S.state.profile.name = acc.name || '';
+      S.save();
+    }
+    return acc;
+  };
+
+  S.accountsLogout = function () {
+    try { S.save(); } catch (e) {}
+    try { localStorage.removeItem(S.SESSION_KEY); } catch (e2) {}
+    S.account = null;
+    S.activeStorageKey = null;
+    try { S.closeAllSheets(); } catch (e3) {}
+    location.href = 'index.html';
+  };
+
+  S.accountsUpdateProfile = function (name, email) {
+    if (!S.account) throw new Error('Aucun compte connecté.');
+    var finalName = String(name || '').trim().slice(0, 40);
+    var finalEmail = normEmail(email);
+    if (finalName.length < 2) throw new Error('Indique ton prénom (2 caractères minimum).');
+    if (!validEmail(finalEmail)) throw new Error('Saisis une adresse e-mail valide.');
+    var list = S.accountsList();
+    if (list.some(function (a) { return a.id !== S.account.id && normEmail(a.email) === finalEmail; })) throw new Error('Cette adresse e-mail est déjà utilisée par un autre compte local.');
+    var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
+    if (!acc) throw new Error('Compte introuvable.');
+    acc.name = finalName;
+    acc.email = finalEmail;
+    acc.updatedAt = Date.now();
+    S.accountsSaveList(list);
+    S.account = acc;
+    S.state.profile.name = finalName;
+    S.save();
+    return acc;
+  };
+
+  S.accountsChangePassword = async function (currentPwd, newPwd) {
+    if (!S.account) throw new Error('Aucun compte connecté.');
+    newPwd = String(newPwd || '');
+    if (newPwd.length < 8) throw new Error('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+    var list = S.accountsList();
+    var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
+    if (!acc) throw new Error('Compte introuvable.');
+    var oldHash = await derivePassword(currentPwd, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
+    if (!sameHash(oldHash, acc.hash)) throw new Error('Le mot de passe actuel est incorrect.');
+    var salt = makeSalt();
+    var hash = await derivePassword(newPwd, salt, PBKDF2_ITERATIONS);
+    if (sameHash(hash, acc.hash)) throw new Error('Choisis un mot de passe différent de l’actuel.');
+    acc.salt = salt; acc.hash = hash; acc.iterations = PBKDF2_ITERATIONS; acc.passwordChangedAt = Date.now(); acc.updatedAt = Date.now();
+    S.accountsSaveList(list);
+    S.account = acc;
+    return true;
+  };
+
+  S.accountsDeleteById = async function (accountId) {
+    var list = S.accountsList();
+    var acc = list.filter(function (a) { return a.id === accountId; })[0];
+    if (!acc) return false;
+    var key = S.stateStorageKey(accountId);
+    try {
+      var st = S.normalizeState(JSON.parse(localStorage.getItem(key) || 'null'));
+      for (var i = 0; i < st.documents.length; i++) {
+        try { await S.deleteBlob(st.documents[i].id); } catch (e) {}
+      }
+    } catch (e2) {}
+    try { localStorage.removeItem(key); } catch (e3) {}
+    try {
+      var sess = readJSON(S.SESSION_KEY, null);
+      if (sess && sess.accountId === accountId) localStorage.removeItem(S.SESSION_KEY);
+    } catch (e4) {}
+    S.accountsSaveList(list.filter(function (a) { return a.id !== accountId; }));
+    if (S.account && S.account.id === accountId) {
+      S.account = null;
+      S.activeStorageKey = null;
+      try { S.revokeAllDocURLs(); } catch (e5) {}
+    }
+    return true;
+  };
+
+  S.accountsDeleteCurrent = async function (password) {
+    if (!S.account) throw new Error('Aucun compte connecté.');
+    var list = S.accountsList();
+    var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
+    if (!acc) throw new Error('Compte introuvable.');
+    var hash = await derivePassword(password, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
+    if (!sameHash(hash, acc.hash)) throw new Error('Mot de passe incorrect.');
+    return S.accountsDeleteById(acc.id);
+  };
+
+  S.accountsAfterLogin = function (message) {
+    var auth = document.getElementById('authScreen');
+    if (auth) {
+      auth.classList.add('auth-leave');
+      setTimeout(function () { if (auth.parentNode) auth.remove(); }, 360);
+    }
+    document.body.classList.remove('no-scroll');
+    try { if (typeof S.generateNotifications === 'function') S.generateNotifications(); } catch (e) {}
+    S.renderShell();
+    S.renderCurrent();
+    window.scrollTo(0, 0);
+    if (message) setTimeout(function () { S.toast(message); }, 380);
+  };
+
+  S.openForgotPassword = function () {
+    var accounts = S.accountsList();
+    var body = '<div class="note-box">SAVELY fonctionne sans serveur : aucun e-mail de réinitialisation ne peut être envoyé. Ton mot de passe n’est pas stocké en clair et ne peut pas être retrouvé.</div>' +
+      '<p class="small muted" style="margin:14px 2px 10px;line-height:1.6">Si tu as oublié ton mot de passe, tu peux supprimer ce compte local puis recréer un compte. Les données de ce compte seront effacées ; une sauvegarde exportée peut être réimportée après reconnexion.</p>' +
+      (accounts.length ? '<div class="list">' + accounts.map(function (a) {
+        return '<div class="row-card" style="align-items:center"><span class="stat-ico ico-emerald">' + S.icon('user', 18) + '</span><div class="row-main"><div class="row-title">' + S.esc(a.name || 'Compte') + '</div><div class="row-sub">' + S.esc(a.email) + '</div></div><button type="button" class="btn btn-danger btn-sm" data-action="auth-delete-account" data-id="' + S.esc(a.id) + '">' + S.icon('trash', 14) + ' Supprimer</button></div>';
+      }).join('') + '</div>' : '<div class="empty" style="padding:22px 14px"><h3>Aucun compte local</h3><p>Crée un compte pour commencer.</p></div>');
+    S.openSheet({ title: 'Mot de passe oublié', subtitle: 'Comptes enregistrés sur cet appareil', body: body, footer: '<button type="button" class="btn btn-ghost btn-block" data-sheet-close>Fermer</button>' });
+  };
+
+  S.actions['auth-delete-account'] = async function (el) {
+    var id = el.getAttribute('data-id');
+    var acc = S.accountsById(id);
+    if (!acc) { S.toast('Compte introuvable.', 'error'); return; }
+    var ok = await S.confirm({ title: 'Supprimer ce compte local ?', text: 'Le compte <strong>' + S.esc(acc.email) + '</strong> et toutes ses données seront définitivement effacés de cet appareil.', confirmLabel: 'Supprimer le compte', danger: true, requireText: acc.email });
+    if (!ok) return;
+    await S.accountsDeleteById(id);
+    S.closeAllSheets();
+    S.showAuthScreen();
+    S.toast('Compte local supprimé.');
+  };
+
+  S.showAuthScreen = function () {
+    var existing = document.getElementById('authScreen');
+    if (existing) existing.remove();
+    var app = document.getElementById('app'); if (app) app.innerHTML = '';
+    document.body.classList.add('no-scroll');
+    var accounts = S.accountsList();
+    var legacy = S.accountsLegacy();
+    var legacyName = legacy && legacy.profile && legacy.profile.name ? legacy.profile.name : '';
+    var legacyCurrency = legacy && legacy.profile && legacy.profile.currency ? legacy.profile.currency : 'EUR';
+    var el = document.createElement('div');
+    el.className = 'auth-screen';
+    el.id = 'authScreen';
+
+    var feats = [
+      ['repeat', 'ico-emerald', 'Abonnements réels', 'Coût mensuel, annuel et historique des paiements.'],
+      ['file-text', 'ico-violet', 'Achats & justificatifs', 'Tickets, factures, garanties et retours au même endroit.'],
+      ['bell', 'ico-amber', 'Rappels utiles', 'Échéances, garanties et offres avant qu’il ne soit trop tard.'],
+      ['shield-check', 'ico-blue', 'Privé par conception', 'Compte local, mode hors ligne et installation sur l’écran d’accueil.']
+    ];
+    el.innerHTML =
+      '<div class="auth-aurora a1"></div><div class="auth-aurora a2"></div>' +
+      '<div class="auth-shell">' +
+        '<section class="auth-hero">' +
+          '<div class="brand auth-brand"><img src="./icons/icon-192.png" alt="" width="44" height="44"><div><div class="brand-name">SAVELY</div><div class="brand-sub">Ton argent, sous contrôle</div></div></div>' +
+          '<div class="auth-kicker">' + S.icon('shield-check', 15) + ' Ton espace financier personnel</div>' +
+          '<h1>Un seul endroit pour <em>tout ce que tu paies.</em></h1>' +
+          '<p class="auth-lead">SAVELY suit tes abonnements, achats, factures, garanties et retours. Une application rapide, élégante et privée, qui fonctionne même sans réseau.</p>' +
+          '<div class="auth-feature-grid">' + feats.map(function (f) {
+            return '<div class="auth-feature"><span class="stat-ico ' + f[1] + '">' + S.icon(f[0], 19) + '</span><div><strong>' + f[2] + '</strong><span>' + f[3] + '</span></div></div>';
+          }).join('') + '</div>' +
+          '<div class="auth-trust-row"><span>' + S.icon('lock', 14) + ' Compte local sécurisé</span><span>' + S.icon('download', 14) + ' Installable</span><span>' + S.icon('cloud', 14) + ' Hors ligne</span></div>' +
+        '</section>' +
+        '<section class="auth-card" aria-label="Accès à SAVELY">' +
+          '<div class="auth-card-head"><div class="auth-card-icon">' + S.icon('lock', 20) + '</div><div><h2 id="authTitle">Crée ton compte</h2><p id="authSub">Ton espace personnel reste sur cet appareil.</p></div></div>' +
+          '<div class="auth-tabs" role="tablist" aria-label="Créer un compte ou se connecter">' +
+            '<button type="button" role="tab" data-auth-tab="signup">' + S.icon('user-plus', 16) + ' Créer mon compte</button>' +
+            '<button type="button" role="tab" data-auth-tab="login">' + S.icon('log-in', 16) + ' Se connecter</button>' +
+          '</div>' +
+          '<div id="authPanel"></div>' +
+          '<div class="auth-footnote">' + S.icon('shield-check', 14) + '<span>Mot de passe protégé par hachage PBKDF2. Aucune donnée n’est envoyée à un serveur.</span></div>' +
+        '</section>' +
+      '</div>';
+    document.body.appendChild(el);
+
+    var panel = el.querySelector('#authPanel');
+    var titleEl = el.querySelector('#authTitle');
+    var subEl = el.querySelector('#authSub');
+    var tabs = el.querySelectorAll('[data-auth-tab]');
+
+    function setTab(tab) {
+      tabs.forEach(function (b) {
+        var on = b.getAttribute('data-auth-tab') === tab;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      if (tab === 'login') {
+        titleEl.textContent = 'Content de te revoir';
+        subEl.textContent = 'Connecte-toi pour retrouver tes données.';
+        panel.innerHTML =
+          (accounts.length ? '<div class="auth-saved-note">' + S.icon('hard-drive', 14) + ' ' + accounts.length + ' ' + S.plural(accounts.length, 'compte local enregistré', 'comptes locaux enregistrés') + ' sur cet appareil</div>' : '') +
+          '<form id="loginForm" class="auth-form" novalidate autocomplete="on">' +
+            '<div class="field"><label for="loginEmail">Adresse e-mail</label><input class="input" id="loginEmail" type="email" inputmode="email" autocomplete="username" placeholder="toi@exemple.fr" required></div>' +
+            '<div class="field"><label for="loginPassword">Mot de passe</label><div class="pwd-wrap"><input class="input" id="loginPassword" type="password" autocomplete="current-password" placeholder="Ton mot de passe" required><button type="button" class="pwd-toggle" aria-label="Afficher le mot de passe">' + S.icon('eye', 17) + '</button></div></div>' +
+            '<div class="auth-error" id="authError" role="alert" hidden></div>' +
+            '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('log-in', 17) + ' Se connecter</button>' +
+          '</form>' +
+          '<div class="auth-links"><button type="button" class="link-btn" id="authForgot">Mot de passe oublié ?</button><span>' + S.icon('lock', 12) + ' Aucun envoi vers Internet</span></div>';
+      } else {
+        titleEl.textContent = 'Crée ton compte';
+        subEl.textContent = 'Quelques secondes, et ton espace est prêt.';
+        panel.innerHTML =
+          (legacy ? '<div class="auth-import-note">' + S.icon('check-circle', 15) + '<span>Les données déjà présentes sur cet appareil seront reprises dans ton nouveau compte.</span></div>' : '') +
+          '<form id="signupForm" class="auth-form" novalidate autocomplete="on">' +
+            '<div class="form-grid two"><div class="field"><label for="signupName">Prénom</label><input class="input" id="signupName" type="text" maxlength="40" autocomplete="given-name" placeholder="Ex. Alex" value="' + S.esc(legacyName) + '" required><span class="field-error" data-auth-err="name">2 caractères minimum.</span></div>' +
+            '<div class="field"><label for="signupCurrency">Devise</label><select class="select" id="signupCurrency">' + S.CURRENCIES.map(function (c) { return '<option value="' + c.code + '"' + (c.code === legacyCurrency ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div></div>' +
+            '<div class="field"><label for="signupEmail">Adresse e-mail</label><input class="input" id="signupEmail" type="email" inputmode="email" autocomplete="email" placeholder="toi@exemple.fr" required><span class="field-error" data-auth-err="email">Saisis une adresse e-mail valide.</span></div>' +
+            '<div class="field"><label for="signupPassword">Mot de passe</label><div class="pwd-wrap"><input class="input" id="signupPassword" type="password" autocomplete="new-password" placeholder="8 caractères minimum" required><button type="button" class="pwd-toggle" aria-label="Afficher le mot de passe">' + S.icon('eye', 17) + '</button></div><div class="pwd-meter" id="pwdMeter"><i></i><i></i><i></i><i></i><span id="pwdLabel">8 caractères minimum</span></div><span class="field-error" data-auth-err="password">8 caractères minimum.</span></div>' +
+            '<div class="field"><label for="signupConfirm">Confirmer le mot de passe</label><input class="input" id="signupConfirm" type="password" autocomplete="new-password" placeholder="Répète ton mot de passe" required><span class="field-error" data-auth-err="confirm">Les mots de passe ne correspondent pas.</span></div>' +
+            '<div class="auth-error" id="authError" role="alert" hidden></div>' +
+            '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('user-plus', 17) + ' Créer mon compte</button>' +
+          '</form>' +
+          '<div class="auth-links"><span>' + S.icon('info', 12) + ' Aucun e-mail de confirmation n’est envoyé</span></div>';
+      }
+      bindPanel(tab);
+    }
+
+    function bindPanel(tab) {
+      var errBox = panel.querySelector('#authError');
+      function showError(msg) { if (!errBox) return; errBox.textContent = msg; errBox.hidden = false; }
+      function clearError() { if (errBox) { errBox.hidden = true; errBox.textContent = ''; } }
+      panel.querySelectorAll('.pwd-toggle').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var input = btn.parentNode.querySelector('input');
+          if (!input) return;
+          var show = input.type === 'password';
+          input.type = show ? 'text' : 'password';
+          btn.innerHTML = S.icon(show ? 'eye-off' : 'eye', 17);
+          btn.setAttribute('aria-label', show ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+        });
+      });
+      if (tab === 'login') {
+        var lf = panel.querySelector('#loginForm');
+        var forgot = panel.querySelector('#authForgot');
+        if (forgot) forgot.addEventListener('click', function () { clearError(); S.openForgotPassword(); });
+        lf.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          clearError();
+          var email = lf.querySelector('#loginEmail').value.trim();
+          var pwd = lf.querySelector('#loginPassword').value;
+          if (!validEmail(email)) { showError('Saisis une adresse e-mail valide.'); return; }
+          if (!pwd) { showError('Saisis ton mot de passe.'); return; }
+          var btn = lf.querySelector('.auth-submit'); if (btn.disabled) return;
+          var original = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Connexion…';
+          try {
+            var acc = await S.accountsAuthenticate(email, pwd);
+            S.accountsAfterLogin(acc.name ? 'Bonjour, ' + acc.name + ' !' : 'Bonjour !');
+          } catch (err) {
+            btn.disabled = false; btn.innerHTML = original;
+            showError(err && err.message ? err.message : 'Connexion impossible.');
+          }
+        });
+      } else {
+        var sf = panel.querySelector('#signupForm');
+        var pw = sf.querySelector('#signupPassword');
+        var meter = sf.querySelector('#pwdMeter');
+        var label = sf.querySelector('#pwdLabel');
+        pw.addEventListener('input', function () {
+          var score = S.passwordScore(pw.value);
+          meter.className = 'pwd-meter' + (pw.value ? ' score' + score : '');
+          label.textContent = S.passwordScoreLabel(pw.value);
+          sf.querySelector('[data-auth-err="password"]').classList.toggle('show', pw.value.length > 0 && pw.value.length < 8);
+        });
+        sf.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          clearError();
+          var name = sf.querySelector('#signupName').value.trim();
+          var email = sf.querySelector('#signupEmail').value.trim();
+          var pwd = pw.value;
+          var confirm = sf.querySelector('#signupConfirm').value;
+          var cur = sf.querySelector('#signupCurrency').value;
+          var ok = true;
+          function mark(key, show) { var target = key === 'password' ? pw : key === 'confirm' ? sf.querySelector('#signupConfirm') : sf.querySelector('#signup' + key.charAt(0).toUpperCase() + key.slice(1)); var fe = sf.querySelector('[data-auth-err="' + key + '"]'); if (target) target.classList.toggle('invalid', show); if (fe) fe.classList.toggle('show', show); if (show) ok = false; }
+          mark('name', name.length < 2);
+          mark('email', !validEmail(email));
+          mark('password', pwd.length < 8);
+          mark('confirm', !confirm || confirm !== pwd);
+          if (!ok) return;
+          var btn = sf.querySelector('.auth-submit'); if (btn.disabled) return;
+          var original = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Création du compte…';
+          try {
+            var acc = await S.accountsCreate({ name: name, email: email, password: pwd, currency: cur });
+            S.accountsAfterLogin('Bienvenue, ' + acc.name + ' ! Ton compte est prêt.');
+          } catch (err) {
+            btn.disabled = false; btn.innerHTML = original;
+            showError(err && err.message ? err.message : 'Création impossible.');
+          }
+        });
+      }
+    }
+
+    tabs.forEach(function (b) { b.addEventListener('click', function () { setTab(b.getAttribute('data-auth-tab')); }); });
+    setTab(accounts.length ? 'login' : 'signup');
+  };
+
+  S.accountSettingsHTML = function () {
+    var acc = S.accountsCurrent();
+    if (!acc) return '';
+    var created = S.fmtDate(S.toISO(acc.createdAt ? new Date(acc.createdAt) : new Date()));
+    var seen = S.fmtDate(S.toISO(acc.lastLoginAt ? new Date(acc.lastLoginAt) : new Date()));
+    return '<section class="settings-card account-card" id="accountCard"><h3>' + S.icon('shield-check', 18) + ' Mon compte</h3>' +
+      '<div class="account-hero"><div class="account-avatar">' + S.esc(S.initials(acc.name || 'Moi')) + '</div><div class="row-main"><strong>' + S.esc(acc.name || 'Mon compte') + '</strong><span>' + S.esc(acc.email) + '</span><div class="account-badge">' + S.icon('lock', 12) + ' Compte local sécurisé</div></div></div>' +
+      '<div class="kv"><span>Membre depuis</span><span>' + created + '</span></div>' +
+      '<div class="kv"><span>Dernière connexion</span><span>' + seen + '</span></div>' +
+      '<div class="kv"><span>Stockage</span><span>Cet appareil uniquement</span></div>' +
+      '<div class="account-actions"><button type="button" class="btn btn-soft btn-sm" data-action="edit-account">' + S.icon('pencil', 15) + ' Modifier le compte</button><button type="button" class="btn btn-ghost btn-sm" data-action="change-password">' + S.icon('key', 15) + ' Changer le mot de passe</button><button type="button" class="btn btn-ghost btn-sm" data-action="logout">' + S.icon('log-out', 15) + ' Se déconnecter</button></div>' +
+      '<div class="divider"></div>' +
+      '<button type="button" class="btn btn-danger btn-block btn-sm" data-action="delete-account">' + S.icon('trash', 15) + ' Supprimer mon compte</button>' +
+      '<div class="form-note" style="margin-top:12px">' + S.icon('info', 16) + '<span>Ton mot de passe est stocké sous forme de condensat PBKDF2 sur cet appareil. SAVELY n’envoie rien sur Internet et ne peut pas récupérer ton mot de passe à ta place.</span></div></section>';
+  };
+
+  S.actions['edit-account'] = function () {
+    var acc = S.accountsCurrent(); if (!acc) return;
+    var body = '<form id="editAccountForm" novalidate autocomplete="on"><div class="form-grid two"><div class="field"><label for="accName">Prénom</label><input class="input" id="accName" type="text" maxlength="40" autocomplete="given-name" value="' + S.esc(acc.name || '') + '"></div><div class="field"><label for="accEmail">Adresse e-mail</label><input class="input" id="accEmail" type="email" inputmode="email" autocomplete="email" value="' + S.esc(acc.email) + '"></div></div><div class="form-note" style="margin-top:12px">' + S.icon('info', 16) + '<span>Cette adresse e-mail sert uniquement à te reconnecter sur cet appareil. Aucun e-mail n’est envoyé.</span></div><div class="auth-error" id="accErr" role="alert" hidden></div></form>';
+    S.openSheet({ title: 'Modifier mon compte', subtitle: 'Prénom et adresse e-mail', body: body, footer: '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="editAccountForm" class="btn btn-primary">' + S.icon('check', 16) + ' Enregistrer</button>', onMount: function (wrap) {
+      wrap.querySelector('#editAccountForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var err = wrap.querySelector('#accErr');
+        try {
+          S.accountsUpdateProfile(wrap.querySelector('#accName').value, wrap.querySelector('#accEmail').value);
+          S.closeSheet(wrap);
+          S.renderShell(); S.refresh();
+          S.toast('Compte mis à jour.');
+        } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      });
+    }});
+  };
+
+  S.actions['change-password'] = function () {
+    var body = '<form id="changePwdForm" novalidate autocomplete="off"><div class="field"><label for="cpCurrent">Mot de passe actuel</label><div class="pwd-wrap"><input class="input" id="cpCurrent" type="password" autocomplete="current-password" placeholder="Ton mot de passe actuel"><button type="button" class="pwd-toggle" aria-label="Afficher">' + S.icon('eye', 17) + '</button></div></div><div class="field"><label for="cpNew">Nouveau mot de passe</label><div class="pwd-wrap"><input class="input" id="cpNew" type="password" autocomplete="new-password" placeholder="8 caractères minimum"><button type="button" class="pwd-toggle" aria-label="Afficher">' + S.icon('eye', 17) + '</button></div><div class="pwd-meter" id="cpMeter"><i></i><i></i><i></i><i></i><span id="cpLabel">8 caractères minimum</span></div></div><div class="field"><label for="cpConfirm">Confirmer le nouveau mot de passe</label><input class="input" id="cpConfirm" type="password" autocomplete="new-password" placeholder="Répète le nouveau mot de passe"></div><div class="auth-error" id="cpErr" role="alert" hidden></div></form>';
+    S.openSheet({ title: 'Changer le mot de passe', subtitle: 'Ton compte local reste sur cet appareil', body: body, footer: '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="changePwdForm" class="btn btn-primary">' + S.icon('key', 16) + ' Mettre à jour</button>', onMount: function (wrap) {
+      wrap.querySelectorAll('.pwd-toggle').forEach(function (btn) { btn.addEventListener('click', function () { var input = btn.parentNode.querySelector('input'); var show = input.type === 'password'; input.type = show ? 'text' : 'password'; btn.innerHTML = S.icon(show ? 'eye-off' : 'eye', 17); }); });
+      var np = wrap.querySelector('#cpNew'); var meter = wrap.querySelector('#cpMeter'); var label = wrap.querySelector('#cpLabel');
+      np.addEventListener('input', function () { meter.className = 'pwd-meter' + (np.value ? ' score' + S.passwordScore(np.value) : ''); label.textContent = S.passwordScoreLabel(np.value); });
+      wrap.querySelector('#changePwdForm').addEventListener('submit', async function (e) {
+        e.preventDefault(); var err = wrap.querySelector('#cpErr'); err.hidden = true;
+        if (np.value !== wrap.querySelector('#cpConfirm').value) { err.textContent = 'Les nouveaux mots de passe ne correspondent pas.'; err.hidden = false; return; }
+        var btn = wrap.querySelector('[form="changePwdForm"]'); if (btn.disabled) return; var original = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Mise à jour…';
+        try { await S.accountsChangePassword(wrap.querySelector('#cpCurrent').value, np.value); S.closeSheet(wrap); S.toast('Mot de passe mis à jour.'); }
+        catch (ex) { btn.disabled = false; btn.innerHTML = original; err.textContent = ex.message; err.hidden = false; }
+      });
+    }});
+  };
+
+  S.actions['logout'] = async function () {
+    var ok = await S.confirm({ title: 'Se déconnecter ?', text: 'Tes données restent enregistrées sur cet appareil et seront là à ta prochaine connexion.', confirmLabel: 'Se déconnecter' });
+    if (ok) S.accountsLogout();
+  };
+
+  S.actions['delete-account'] = function () {
+    var acc = S.accountsCurrent(); if (!acc) return;
+    var body = '<div class="note-box" style="border-color:rgba(248,113,113,.25);background:rgba(248,113,113,.07)">Cette action supprime définitivement le compte <strong>' + S.esc(acc.email) + '</strong>, ses abonnements, achats, documents, garanties, retours et offres de cet appareil. Elle est irréversible.</div><form id="deleteAccForm" novalidate autocomplete="off" style="margin-top:14px"><div class="field"><label for="delAccPwd">Confirme ton mot de passe</label><input class="input" id="delAccPwd" type="password" autocomplete="current-password" placeholder="Ton mot de passe"></div><div class="field"><label for="delAccText">Tape <strong>' + S.esc(acc.email) + '</strong> pour confirmer</label><input class="input" id="delAccText" type="text" autocomplete="off" placeholder="' + S.esc(acc.email) + '"></div><div class="auth-error" id="delAccErr" role="alert" hidden></div></form>';
+    S.openSheet({ title: 'Supprimer mon compte', subtitle: 'Cette action est définitive', body: body, footer: '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="deleteAccForm" class="btn btn-danger">' + S.icon('trash', 16) + ' Supprimer définitivement</button>', onMount: function (wrap) {
+      wrap.querySelector('#deleteAccForm').addEventListener('submit', async function (e) {
+        e.preventDefault(); var err = wrap.querySelector('#delAccErr'); err.hidden = true;
+        if (normEmail(wrap.querySelector('#delAccText').value) !== normEmail(acc.email)) { err.textContent = 'Le texte de confirmation ne correspond pas.'; err.hidden = false; return; }
+        var btn = wrap.querySelector('[form="deleteAccForm"]'); if (btn.disabled) return; var original = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Suppression…';
+        try {
+          await S.accountsDeleteCurrent(wrap.querySelector('#delAccPwd').value);
+          S.closeAllSheets();
+          S.showAuthScreen();
+          S.toast('Compte et données supprimés de cet appareil.');
+        } catch (ex) { btn.disabled = false; btn.innerHTML = original; err.textContent = ex.message; err.hidden = false; }
+      });
+    }});
+  };
+})(window.SAVELY = window.SAVELY || {});
 
 /* ===== 03-ui.js ===== */
 /* SAVELY 2 — composants d'interface : feuilles modales, toasts, confirmation, installation */
@@ -794,7 +1336,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 04-media.js ===== */
 /* SAVELY 2 — stockage des fichiers dans l'appareil (IndexedDB) et sauvegardes */
 (function (S) {
@@ -802,6 +1343,7 @@
 
   var dbPromise = null;
   S._docUrls = {};
+  S._viewUrls = [];
 
   S.idbOpen = function () {
     if (dbPromise) return dbPromise;
@@ -896,6 +1438,16 @@
     return url;
   };
 
+  S.docViewerURL = function (doc, url) {
+    var name = S.esc((doc && doc.name) || 'Document');
+    var isPdf = doc && doc.mime === 'application/pdf';
+    var body = isPdf ? '<iframe src="' + S.esc(url) + '" title="' + name + '"></iframe>' : '<img src="' + S.esc(url) + '" alt="' + name + '">';
+    var html = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + name + ' — SAVELY</title><style>html,body{margin:0;height:100%;background:#060A09;color:#F2F7F5;font-family:system-ui,sans-serif}body{display:flex;align-items:center;justify-content:center}img{max-width:100vw;max-height:100vh;object-fit:contain}iframe{width:100vw;height:100vh;border:0;background:#fff}</style></head><body>' + body + '</body></html>';
+    var u = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    S._viewUrls.push(u);
+    return u;
+  };
+
   S.revokeDocURL = function (id) {
     if (!id || !S._docUrls[id]) return;
     try { URL.revokeObjectURL(S._docUrls[id]); } catch (e) {}
@@ -904,6 +1456,8 @@
 
   S.revokeAllDocURLs = function () {
     Object.keys(S._docUrls).forEach(function (id) { S.revokeDocURL(id); });
+    (S._viewUrls || []).forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+    S._viewUrls = [];
   };
 
   S.deleteDocument = async function (id) {
@@ -1010,7 +1564,6 @@
     return bytes;
   };
 })(window.SAVELY = window.SAVELY || {});
-
 
 /* ===== 05-shell.js ===== */
 /* SAVELY 2 — coquille de l'application, navigation, recherche globale, actions */
@@ -1223,7 +1776,6 @@
   S.actions['install-app'] = function () { S.installApp(); };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 10-dashboard.js ===== */
 /* SAVELY 2 — tableau de bord */
 (function (S) {
@@ -1391,7 +1943,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 11-subscriptions.js ===== */
 /* SAVELY 2 — abonnements : liste, ajout, édition, fiche, paiements */
 (function (S) {
@@ -1474,7 +2025,7 @@
       ];
       var cats = S.SUB_CATEGORIES.filter(function (c) { return st.subscriptions.some(function (s) { return s.category === c; }); });
 
-      var html = '<div class="page-head"><div><div class="eyebrow">Chaque mois</div><h1 class="page-title">Abonnements</h1><p class="page-sub">' + (active.length ? S.plural(active.length, '1 abonnement actif', active.length + ' abonnements actifs') + ' · ' + S.money(S.totalMonthly()) + ' par mois, ' + S.money(S.totalYearly()) + ' par an.' : 'Ajoute tes abonnements pour voir leur coût réel et ne plus rater un prélèvement.') + '</p></div><div class="page-actions"><button type="button" class="btn btn-primary" data-action="new-sub">' + S.icon('plus', 17) + ' Nouvel abonnement</button></div></div>';
+      var html = '<div class="page-head"><div><div class="eyebrow">Chaque mois</div><h1 class="page-title">Abonnements</h1><p class="page-sub">' + (active.length ? S.plural(active.length, '1 abonnement actif', active.length + ' abonnements actifs') + ' · ' + S.money(S.totalMonthly()) + ' par mois, ' + S.money(S.totalYearly()) + ' par an.' : 'Ajoute tes abonnements pour voir leur coût réel et ne plus rater un prélèvement.') + '</p></div><div class="page-actions"><button type="button" class="btn btn-ghost" data-action="import-email">' + S.icon('mail', 16) + ' Importer d’un e-mail</button><button type="button" class="btn btn-primary" data-action="new-sub">' + S.icon('plus', 17) + ' Nouvel abonnement</button></div></div>';
 
       if (st.subscriptions.length) {
         html += '<div class="pill-row"><div class="sum-pill"><span>Par mois</span><strong>' + S.money(S.totalMonthly()) + '</strong></div><div class="sum-pill"><span>Par an</span><strong>' + S.money(S.totalYearly()) + '</strong></div><div class="sum-pill"><span>Actifs</span><strong>' + active.length + '</strong></div>' + (S.overdueSubs().length ? '<div class="sum-pill" style="border-color:rgba(248,113,113,.25)"><span style="color:#FCA5A5">En retard</span><strong style="color:#FCA5A5">' + S.overdueSubs().length + '</strong></div>' : '') + '</div>';
@@ -1588,6 +2139,153 @@
       }
     });
   }
+  /* ---------- Import local depuis un e-mail ou une liste ---------- */
+  var SERVICE_CATALOG = [
+    { name: 'Netflix', category: 'Streaming', re: /\bnetflix\b/i },
+    { name: 'Disney+', category: 'Streaming', re: /\bdisney\s*\+?|disneyplus\b/i },
+    { name: 'Prime Video', category: 'Streaming', re: /\bprime\s*video\b/i },
+    { name: 'Amazon Prime', category: 'Streaming', re: /\bamazon\s*prime\b/i },
+    { name: 'Canal+', category: 'Streaming', re: /\bcanal\s*\+?|canalplus\b/i },
+    { name: 'Apple TV+', category: 'Streaming', re: /\bapple\s*tv\s*\+?/i },
+    { name: 'Paramount+', category: 'Streaming', re: /\bparamount\s*\+?/i },
+    { name: 'Max', category: 'Streaming', re: /\bhbo\s*max\b/i },
+    { name: 'Spotify', category: 'Musique', re: /\bspotify\b/i },
+    { name: 'Deezer', category: 'Musique', re: /\bdeezer\b/i },
+    { name: 'Apple Music', category: 'Musique', re: /\bapple\s*music\b/i },
+    { name: 'YouTube Premium', category: 'Streaming', re: /\byoutube\s*(premium|music\s*premium)\b/i },
+    { name: 'Google One', category: 'Cloud', re: /\bgoogle\s*one\b/i },
+    { name: 'iCloud+', category: 'Cloud', re: /\bicloud(?:\s*\+)?\b/i },
+    { name: 'Dropbox', category: 'Cloud', re: /\bdropbox\b/i },
+    { name: 'OneDrive', category: 'Cloud', re: /\bonedrive\b/i },
+    { name: 'Microsoft 365', category: 'Logiciels', re: /\b(microsoft\s*365|office\s*365)\b/i },
+    { name: 'Adobe', category: 'Logiciels', re: /\badobe\b/i },
+    { name: 'NordVPN', category: 'Logiciels', re: /\bnordvpn\b/i },
+    { name: 'LinkedIn Premium', category: 'Logiciels', re: /\blinkedin\s*premium\b/i },
+    { name: 'Strava', category: 'Sport', re: /\bstrava\b/i },
+    { name: 'Basic-Fit', category: 'Sport', re: /\bbasic[\s-]*fit\b/i },
+    { name: 'Tinder', category: 'Autre', re: /\btinder\b/i },
+    { name: 'Le Monde', category: 'Presse', re: /\ble\s*monde\b/i },
+    { name: 'Le Figaro', category: 'Presse', re: /\ble\s*figaro\b/i },
+    { name: 'Mediapart', category: 'Presse', re: /\bmediapart\b/i }
+  ];
+  function amountsIn(text) {
+    var out = [], m, re = /(?:€|EUR|\$|USD|£|GBP)\s*([0-9]{1,4}(?:[.,][0-9]{1,2})?)|([0-9]{1,4}(?:[.,][0-9]{1,2})?)\s*(?:€|EUR|\$|USD|£|GBP)/gi;
+    while ((m = re.exec(text))) {
+      var v = parseFloat(String(m[1] || m[2]).replace(',', '.'));
+      if (isFinite(v) && v >= 0.5 && v < 5000 && out.indexOf(v) < 0) out.push(v);
+    }
+    return out;
+  }
+  function frequencyIn(text) {
+    if (/\b(par\s+semaine|chaque\s+semaine|hebdomadaire|weekly|\/semaine)\b/i.test(text)) return 'weekly';
+    if (/\b(par\s+trimestre|chaque\s+trimestre|trimestriel|quarterly|\/trimestre)\b/i.test(text)) return 'quarterly';
+    if (/\b(tous\s+les\s+6\s+mois|par\s+semestre|semestriel|semiannual|\/semestre)\b/i.test(text)) return 'semiannual';
+    if (/\b(par\s+an|par\s+ann[eé]e|chaque\s+ann[eé]e|annuel(?:le)?|yearly|annual|\/an)\b/i.test(text)) return 'yearly';
+    if (/\b(par\s+mois|chaque\s+mois|mensuel(?:le)?|monthly|\/mois)\b/i.test(text)) return 'monthly';
+    return '';
+  }
+  function dateNearRenewal(text) {
+    var kw = /prochain|prochaine|renouvel|r[eé]abonn|next\s+payment|renews|se\s+termine|fin\s+d.essai|trial\s+ends/i;
+    var re = /(\d{4})-(\d{2})-(\d{2})|(\d{2})[\/.-](\d{2})[\/.-](\d{4})/g, m;
+    while ((m = re.exec(text))) {
+      var iso = m[1] ? m[1] + '-' + m[2] + '-' + m[3] : m[5] + '-' + m[4] + '-' + m[6];
+      var around = text.slice(Math.max(0, m.index - 90), Math.min(text.length, m.index + 90));
+      if (kw.test(around) && S.parseISO(iso)) {
+        var d = S.diffDays(S.todayISO(), iso);
+        if (d !== null && d >= 0 && d <= 550) return iso;
+      }
+    }
+    return '';
+  }
+  function detectSubscriptions(text) {
+    var candidates = [], seen = {};
+    function addCandidate(svc, amount, freq, line) {
+      var key = S.norm(svc.name);
+      if (seen[key]) return;
+      seen[key] = true;
+      candidates.push({ name: svc.name, category: svc.category, amount: amount, frequency: freq || 'monthly', nextDate: '', excerpt: String(line || '').trim().slice(0, 150) });
+    }
+    var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    lines.forEach(function (line) {
+      var svc = null;
+      for (var i = 0; i < SERVICE_CATALOG.length; i++) { if (SERVICE_CATALOG[i].re.test(line)) { svc = SERVICE_CATALOG[i]; break; } }
+      if (!svc) return;
+      var amts = amountsIn(line);
+      if (!amts.length) return;
+      addCandidate(svc, amts[0], frequencyIn(line) || frequencyIn(text), line);
+    });
+    if (!candidates.length) {
+      var firstSvc = null;
+      for (var j = 0; j < SERVICE_CATALOG.length; j++) { if (SERVICE_CATALOG[j].re.test(text)) { firstSvc = SERVICE_CATALOG[j]; break; } }
+      var allAmounts = amountsIn(text);
+      if (firstSvc && allAmounts.length) addCandidate(firstSvc, allAmounts[0], frequencyIn(text), text);
+    }
+    var next = dateNearRenewal(text);
+    candidates.forEach(function (c) { c.nextDate = next; });
+    return candidates;
+  }
+
+  function openEmailImport() {
+    var body = '<div class="note-box">Colle le texte d’un e-mail de confirmation, d’une facture ou une liste comme « Netflix 13,49 € par mois ». L’analyse se fait entièrement dans ton navigateur.</div>' +
+      '<div class="field" style="margin-top:12px"><label for="impText">Texte à analyser</label><textarea class="textarea" id="impText" rows="8" placeholder="Ex. Votre abonnement Netflix sera renouvelé le 05/01/2027 pour 13,49 € par mois…"></textarea></div>' +
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Choisir un fichier<input id="impFile" type="file" accept=".txt,.eml,.html,text/plain,message/rfc822,text/html" hidden></label><span class="tiny muted">Fichier texte, e-mail exporté (.eml) ou HTML</span></div>' +
+      '<div class="form-note" style="margin-top:12px">' + S.icon('info', 16) + '<span>SAVELY ne se connecte pas à ton compte Apple ou Google et ne lit pas ta boîte mail. Tu fournis uniquement le texte que tu veux analyser.</span></div>' +
+      '<div id="impResults" style="margin-top:14px"></div>';
+    S.openSheet({
+      title: 'Importer depuis un e-mail',
+      subtitle: 'Détection locale et vérifiable avant ajout',
+      size: 'wide',
+      body: body,
+      footer: '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="button" class="btn btn-primary" id="impAnalyze">' + S.icon('search', 16) + ' Analyser le texte</button>',
+      onMount: function (wrap) {
+        var textEl = wrap.querySelector('#impText');
+        var results = wrap.querySelector('#impResults');
+        var fileEl = wrap.querySelector('#impFile');
+        var analyzeBtn = wrap.querySelector('#impAnalyze');
+        var lastCandidates = [];
+        fileEl.addEventListener('change', async function () {
+          var file = fileEl.files && fileEl.files[0]; if (!file) return;
+          if (file.size > 2 * 1024 * 1024) { S.toast('Fichier trop volumineux : 2 Mo maximum pour un texte.', 'error'); fileEl.value = ''; return; }
+          try { textEl.value = await file.text(); S.toast('Fichier chargé : clique sur « Analyser le texte ».'); } catch (e) { S.toast('Impossible de lire ce fichier.', 'error'); }
+        });
+        function renderCandidates() {
+          var text = textEl.value.trim();
+          if (!text) { S.toast('Colle un texte ou choisis un fichier.', 'error'); textEl.focus(); return; }
+          lastCandidates = detectSubscriptions(text);
+          if (!lastCandidates.length) {
+            results.innerHTML = '<div class="empty" style="padding:22px 14px"><div class="empty-ico">' + S.icon('search', 23) + '</div><h3>Aucun abonnement reconnu</h3><p>Essaie de garder le nom du service et le montant sur la même ligne, par exemple « Spotify 10,99 € par mois ».</p></div>';
+            return;
+          }
+          var rows = lastCandidates.map(function (c, i) {
+            var dup = S.state.subscriptions.some(function (sub) { return S.norm(sub.name) === S.norm(c.name); });
+            var fr = S.FREQUENCIES[c.frequency] || S.FREQUENCIES.monthly;
+            return '<label class="imp-cand"><input type="checkbox" data-imp-check="' + i + '"' + (dup ? ' disabled' : ' checked') + '><span class="stat-ico ico-emerald">' + S.icon('repeat', 17) + '</span><div class="row-main"><div class="row-title">' + S.esc(c.name) + ' <span class="badge ' + (dup ? 'badge-gray' : 'badge-green') + '">' + (dup ? 'Déjà présent' : S.esc(c.category)) + '</span></div><div class="row-sub">' + S.money(c.amount) + ' · ' + S.esc(fr.label) + ' → ' + S.money(c.amount * fr.perMonth) + ' / mois' + (c.nextDate ? ' · prochaine échéance ' + S.fmtDate(c.nextDate) : ' · échéance à compléter') + '</div></div></label>';
+          }).join('');
+          results.innerHTML = '<div class="small muted" style="margin-bottom:8px">' + lastCandidates.length + ' ' + S.plural(lastCandidates.length, 'abonnement détecté', 'abonnements détectés') + ' · vérifie avant d’ajouter</div><div class="imp-list">' + rows + '</div><button type="button" class="btn btn-primary btn-block" id="impAddBtn" style="margin-top:12px">' + S.icon('plus', 16) + ' Ajouter la sélection</button>';
+          results.querySelector('#impAddBtn').addEventListener('click', function () {
+            var checks = results.querySelectorAll('[data-imp-check]');
+            var added = 0;
+            checks.forEach(function (chk) {
+              if (!chk.checked || chk.disabled) return;
+              var c = lastCandidates[Number(chk.getAttribute('data-imp-check'))];
+              if (!c) return;
+              if (S.state.subscriptions.some(function (sub) { return S.norm(sub.name) === S.norm(c.name); })) return;
+              S.state.subscriptions.push({ id: S.uid('sub'), name: c.name.slice(0, 80), amount: Math.round(Number(c.amount) * 100) / 100, frequency: c.frequency, category: c.category, nextDate: c.nextDate || '', status: 'active', lastUsed: '', note: 'Importé depuis un texte le ' + S.fmtDate(S.todayISO()), payments: [], createdAt: Date.now(), updatedAt: Date.now() });
+              added += 1;
+            });
+            if (!added) { S.toast('Aucun nouvel abonnement sélectionné.', 'error'); return; }
+            S.save();
+            S.closeSheet(wrap);
+            S.refresh(true);
+            S.toast(added + ' ' + S.plural(added, 'abonnement importé', 'abonnements importés') + '. Vérifie les échéances.');
+          });
+        }
+        analyzeBtn.addEventListener('click', renderCandidates);
+      }
+    });
+  }
+  S.actions['import-email'] = openEmailImport;
+
   S.actions['new-sub'] = function () { openSubForm(); };
 
   /* ---------- Fiche d'un abonnement ---------- */
@@ -1702,7 +2400,6 @@
   S.actions['sub-category'] = function (el) { categoryFilter = el.getAttribute('data-category'); S.refresh(); };
   S.actions['reset-sub-filters'] = function () { query = ''; statusFilter = 'all'; categoryFilter = 'all'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
-
 
 /* ===== 12-purchases.js ===== */
 /* SAVELY 2 — achats : liste, ajout, édition, fiche, justificatif lié */
@@ -1942,7 +2639,6 @@
   S.actions['reset-pur-filters'] = function () { query = ''; categoryFilter = 'all'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 13-documents.js ===== */
 /* SAVELY 2 — documents : import, aperçu, classement, suppression */
 (function (S) {
@@ -2140,7 +2836,7 @@
             openLink.classList.add('disabled'); openLink.removeAttribute('href'); dlLink.removeAttribute('href');
             return;
           }
-          openLink.href = url;
+          if (typeof S.docViewerURL === 'function') openLink.href = S.docViewerURL(d, url); else openLink.href = url;
           dlLink.href = url;
           if (isPdf(d)) {
             box.innerHTML = '<iframe id="docFrame" src="' + url + '" title="' + S.esc(d.name) + '"></iframe>';
@@ -2216,7 +2912,6 @@
   S.actions['doc-category'] = function (el) { categoryFilter = el.getAttribute('data-category'); S.refresh(); };
   S.actions['reset-doc-filters'] = function () { query = ''; categoryFilter = 'all'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
-
 
 /* ===== 14-warranties.js ===== */
 /* SAVELY 2 — garanties et retours : suivi des dates limites */
@@ -2505,7 +3200,6 @@
   S.actions['reset-war-filters'] = function () { query = ''; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 15-promotions.js ===== */
 /* SAVELY 2 — promotions, bons plans et suggestions d'économies */
 (function (S) {
@@ -2748,7 +3442,6 @@
   S.actions['reset-promo-filters'] = function () { query = ''; promoFilter = 'all'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 16-notifications.js ===== */
 /* SAVELY 2 — rappels : génération locale, centre de notifications */
 (function (S) {
@@ -2784,7 +3477,9 @@
     var today = S.todayISO();
     var fresh = [];
     var now = Date.now();
+    var desired = {};
     function add(key, type, title, body, link, entityId) {
+      desired[key] = true;
       if (st.notificationKeys.indexOf(key) >= 0) return;
       st.notificationKeys.push(key);
       var n = { id: S.uid('ntf'), key: key, type: type, title: title, body: body, link: link || '', entityId: entityId || '', createdAt: now + fresh.length, read: false };
@@ -2820,6 +3515,14 @@
     st.promos.forEach(function (p) {
       var ps = S.promoStatus(p);
       if (ps.key === 'soon') add('promo:' + p.id + ':' + p.expires, 'promo', 'Offre qui expire bientôt : ' + p.title, 'Elle se termine ' + S.relativeDay(p.expires) + ' (' + S.fmtDate(p.expires) + ')' + (p.code ? '. Code : ' + p.code : '') + '.', 'promotions.html?open=' + encodeURIComponent(p.id), p.id);
+    });
+
+    /* Retire les rappels automatiques devenus obsolètes (ex. paiement déjà avancé). */
+    st.notifications = st.notifications.filter(function (n) {
+      if (!n || !n.key) return true;
+      if (desired[n.key]) return true;
+      st.notificationKeys = st.notificationKeys.filter(function (k) { return k !== n.key; });
+      return false;
     });
 
     if (fresh.length) {
@@ -2903,7 +3606,6 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 17-settings.js ===== */
 /* SAVELY 2 — paramètres, rappels, notifications, installation, sauvegardes */
 (function (S) {
@@ -2935,9 +3637,10 @@
       var html = '<div class="page-head"><div><div class="eyebrow">Mon application</div><h1 class="page-title">Paramètres</h1><p class="page-sub">Ton profil, tes rappels, l’installation et la gestion complète de tes données locales.</p></div></div>';
 
       html += '<div class="settings-grid">';
+      if (typeof S.accountSettingsHTML === 'function') html += S.accountSettingsHTML();
 
       /* Profil */
-      html += '<section class="settings-card"><h3>' + S.icon('user', 18) + ' Mon profil</h3><form id="profileForm" novalidate autocomplete="on"><div class="field"><label for="setName">Prénom <span class="opt">facultatif</span></label><input class="input" id="setName" type="text" maxlength="40" placeholder="Comment veux-tu être accueilli ?" value="' + S.esc(st.profile.name || '') + '"></div><div class="field"><label for="setCurrency">Devise d’affichage</label><select class="select" id="setCurrency">' + S.CURRENCIES.map(function (c) { return '<option value="' + c.code + '"' + (st.profile.currency === c.code ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div><div class="form-note" style="margin-bottom:12px">' + S.icon('info', 16) + '<span>Changer de devise change uniquement le symbole affiché : les montants ne sont pas convertis.</span></div><button type="submit" class="btn btn-primary btn-block">' + S.icon('check', 16) + ' Enregistrer le profil</button></form><div class="form-note" style="margin-top:12px">' + S.icon('lock', 16) + '<span>Aucun compte en ligne n’est nécessaire : ton profil reste sur cet appareil.</span></div></section>';
+      html += '<section class="settings-card"><h3>' + S.icon('user', 18) + ' Mon profil</h3><form id="profileForm" novalidate autocomplete="on"><div class="field"><label for="setName">Prénom <span class="opt">facultatif</span></label><input class="input" id="setName" type="text" maxlength="40" placeholder="Comment veux-tu être accueilli ?" value="' + S.esc(st.profile.name || '') + '"></div><div class="field"><label for="setCurrency">Devise d’affichage</label><select class="select" id="setCurrency">' + S.CURRENCIES.map(function (c) { return '<option value="' + c.code + '"' + (st.profile.currency === c.code ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div><div class="form-note" style="margin-bottom:12px">' + S.icon('info', 16) + '<span>Changer de devise change uniquement le symbole affiché : les montants ne sont pas convertis.</span></div><button type="submit" class="btn btn-primary btn-block">' + S.icon('check', 16) + ' Enregistrer le profil</button></form><div class="form-note" style="margin-top:12px">' + S.icon('lock', 16) + '<span>Ton compte local et tes données restent sur cet appareil.</span></div></section>';
 
       /* Rappels */
       html += '<section class="settings-card"><h3>' + S.icon('bell', 18) + ' Rappels</h3><form id="remindersForm" novalidate autocomplete="off"><div class="form-grid two"><div class="field"><label for="setPayDays">Paiement : jours avant</label><input class="input" id="setPayDays" type="number" inputmode="numeric" min="0" max="60" step="1" value="' + S.esc(st.settings.reminderDays) + '"><span class="field-error" data-err="pay">Entre 0 et 60 jours.</span></div><div class="field"><label for="setWarDays">Garantie : jours avant</label><input class="input" id="setWarDays" type="number" inputmode="numeric" min="1" max="365" step="1" value="' + S.esc(st.settings.warrantyDays) + '"><span class="field-error" data-err="war">Entre 1 et 365 jours.</span></div><div class="field"><label for="setRetDays">Retour : jours avant</label><input class="input" id="setRetDays" type="number" inputmode="numeric" min="1" max="60" step="1" value="' + S.esc(st.settings.returnDays) + '"><span class="field-error" data-err="ret">Entre 1 et 60 jours.</span></div></div><div class="form-note" style="margin:12px 0">' + S.icon('clock', 16) + '<span>SAVELY compare ces délais à tes dates à chaque ouverture et crée les rappels correspondants dans l’application.</span></div><button type="submit" class="btn btn-primary btn-block">' + S.icon('check', 16) + ' Enregistrer les rappels</button></form></section>';
@@ -2956,14 +3659,14 @@
         '<div class="small muted" style="margin-bottom:6px">Espace utilisé sur cet appareil</div><div class="storage-bar"><i id="storageBar" style="width:1%"></i></div><div id="storageText" class="small" style="margin-bottom:12px">' + S.fmtBytes(S.storageBytes() + docsBytes) + ' · ' + S.state.documents.length + ' ' + S.plural(S.state.documents.length, 'document', 'documents') + '</div>' +
         '<div class="kv"><span>Abonnements</span><span>' + st.subscriptions.length + '</span></div><div class="kv"><span>Achats</span><span>' + st.purchases.length + '</span></div><div class="kv"><span>Documents</span><span>' + st.documents.length + ' · ' + S.fmtBytes(docsBytes) + '</span></div><div class="kv"><span>Garanties / retours</span><span>' + st.warranties.length + ' / ' + st.returns.length + '</span></div><div class="kv"><span>Offres</span><span>' + st.promos.length + '</span></div>' +
         '<div class="divider"></div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" data-action="export-backup">' + S.icon('download', 15) + ' Exporter la sauvegarde</button><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Importer<input id="importInput" type="file" accept=".json,application/json" hidden></label></div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" data-action="export-backup">' + S.icon('download', 15) + ' Exporter la sauvegarde</button><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Importer<input id="importInput" type="file" accept=".json,application/json" hidden></label><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-subs">' + S.icon('download', 15) + ' Abonnements CSV</button><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-purchases">' + S.icon('download', 15) + ' Achats CSV</button></div>' +
         '<p class="tiny muted" style="margin-top:9px;line-height:1.55">La sauvegarde est un fichier JSON que tu gardes où tu veux. Les documents de plus de 8 Mo ne sont pas inclus dans le JSON.</p>' +
         '<div class="divider"></div>' +
         '<button type="button" class="btn btn-danger btn-block" data-action="reset-all">' + S.icon('trash', 16) + ' Effacer toutes mes données</button>' +
       '</section>';
 
       /* À propos */
-      html += '<section class="settings-card"><h3>' + S.icon('info', 18) + ' À propos</h3><div class="about-line"><span>Application</span><strong>SAVELY ' + S.APP_VERSION + '</strong></div><div class="about-line"><span>Mode</span><strong>100 % local, installable, hors ligne</strong></div><div class="about-line"><span>Compte en ligne</span><strong>Aucun</strong></div><div class="about-line"><span>Données envoyées</span><strong>Aucune</strong></div><p class="small muted" style="margin-top:12px;line-height:1.6">SAVELY réunit tes abonnements, achats, tickets, factures, garanties et retours dans une application rapide et discrète. Tes informations sont enregistrées dans le stockage privé de ce navigateur : personne d’autre n’y a accès.</p></section>';
+      html += '<section class="settings-card"><h3>' + S.icon('info', 18) + ' À propos</h3><div class="about-line"><span>Application</span><strong>SAVELY ' + S.APP_VERSION + '</strong></div><div class="about-line"><span>Mode</span><strong>100 % local, installable, hors ligne</strong></div><div class="about-line"><span>Compte</span><strong>Local et sécurisé</strong></div><div class="about-line"><span>Données envoyées</span><strong>Aucune</strong></div><p class="small muted" style="margin-top:12px;line-height:1.6">SAVELY réunit tes abonnements, achats, tickets, factures, garanties et retours dans une application rapide et discrète. Tes informations sont enregistrées dans le stockage privé de ce navigateur : personne d’autre n’y a accès.</p></section>';
 
       html += '</div><p class="footer-note">SAVELY ' + S.APP_VERSION + ' · Fait pour être utilisé au quotidien, sur mobile comme sur ordinateur.</p>';
       return html;
@@ -2978,6 +3681,7 @@
         if (!S.CURRENCIES.some(function (c) { return c.code === currency; })) currency = 'EUR';
         S.state.profile.name = name;
         S.state.profile.currency = currency;
+        if (typeof S.accountsSyncName === 'function') S.accountsSyncName(name);
         S.save();
         S.renderShell();
         S.renderCurrent();
@@ -3073,100 +3777,96 @@
     try { await S.clearBlobs(); } catch (e) {}
     S.revokeAllDocURLs();
     try {
-      localStorage.removeItem(S.STORAGE_KEY);
+      localStorage.removeItem(S.activeStorageKey || S.STORAGE_KEY);
       localStorage.removeItem(S.OLD_SUBS_KEY);
       localStorage.removeItem(S.OLD_PURCHASES_KEY);
     } catch (e) {}
+    var acc = S.accountsCurrent ? S.accountsCurrent() : null;
     S.state = S.defaultState();
+    S.state.onboarded = true;
+    if (acc) S.state.profile.name = acc.name || '';
     S.save();
+    S.generateNotifications();
     S.closeAllSheets();
-    location.href = 'index.html';
+    if (document.getElementById('view')) { S.renderShell(); S.renderCurrent(); S.toast('Données effacées. Ton compte reste actif.'); }
+  };
+
+  function csvCell(value) {
+    var str = String(value == null ? '' : value);
+    return /[;"\r\n]/.test(str) ? '"' + str.replace(/"/g, '""') + '"' : str;
+  }
+  function downloadCSV(rows, filename) {
+    var csv = '\uFEFF' + rows.map(function (r) { return r.map(csvCell).join(';'); }).join('\r\n');
+    S.triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), filename);
+  }
+  S.actions['export-csv-subs'] = function () {
+    if (!S.state.subscriptions.length) { S.toast('Aucun abonnement à exporter.', 'error'); return; }
+    var rows = [['Nom', 'Montant', 'Fréquence', 'Statut', 'Catégorie', 'Prochain paiement', 'Dernière utilisation', 'Paiements', 'Total payé', 'Note']];
+    S.state.subscriptions.forEach(function (sub) {
+      var paid = (sub.payments || []).reduce(function (a, p) { return a + (Number(p.amount) || 0); }, 0);
+      rows.push([sub.name, String(Number(sub.amount) || 0).replace('.', ','), S.FREQUENCIES[sub.frequency] ? S.FREQUENCIES[sub.frequency].label : sub.frequency, S.SUB_STATUS[sub.status] ? S.SUB_STATUS[sub.status].label : sub.status, sub.category || '', sub.nextDate || '', sub.lastUsed || '', (sub.payments || []).length, String(Math.round(paid * 100) / 100).replace('.', ','), sub.note || '']);
+    });
+    downloadCSV(rows, 'savely-abonnements-' + S.todayISO() + '.csv');
+    S.toast('Export CSV des abonnements téléchargé.');
+  };
+  S.actions['export-csv-purchases'] = function () {
+    if (!S.state.purchases.length) { S.toast('Aucun achat à exporter.', 'error'); return; }
+    var rows = [['Nom', 'Montant', 'Date', 'Magasin', 'Catégorie', 'Note', 'Justificatif']];
+    S.state.purchases.forEach(function (pur) {
+      var doc = S.purchaseDoc(pur.id);
+      rows.push([pur.name, String(Number(pur.amount) || 0).replace('.', ','), pur.date || '', pur.store || '', pur.category || '', pur.note || '', doc ? doc.name : '']);
+    });
+    downloadCSV(rows, 'savely-achats-' + S.todayISO() + '.csv');
+    S.toast('Export CSV des achats téléchargé.');
   };
 })(window.SAVELY = window.SAVELY || {});
 
-
 /* ===== 99-boot.js ===== */
-/* SAVELY 2 — accueil premier lancement et démarrage */
+/* SAVELY 2.1 — démarrage, session de compte et service worker hors ligne */
 (function (S) {
   'use strict';
 
-  S.showWelcome = function () {
-    var existing = document.getElementById('welcomeScreen');
-    if (existing) existing.remove();
-    var el = document.createElement('div');
-    el.className = 'welcome';
-    el.id = 'welcomeScreen';
-    el.innerHTML =
-      '<div class="welcome-inner">' +
-        '<img class="welcome-logo" src="./icons/icon-192.png" alt="SAVELY" width="78" height="78">' +
-        '<h1>Ton argent,<br><em>sous contrôle.</em></h1>' +
-        '<p>SAVELY réunit tes abonnements, achats, tickets, garanties et retours dans une seule application. Simple, rapide, et entièrement sur ton appareil.</p>' +
-        '<div class="welcome-feats">' +
-          '<div class="welcome-feat"><span class="stat-ico ico-emerald">' + S.icon('repeat', 18) + '</span><div>Abonnements & paiements réels<small>Coût mensuel et annuel calculé automatiquement</small></div></div>' +
-          '<div class="welcome-feat"><span class="stat-ico ico-violet">' + S.icon('file-text', 18) + '</span><div>Achats, tickets et factures<small>Documents rangés et consultables hors ligne</small></div></div>' +
-          '<div class="welcome-feat"><span class="stat-ico ico-amber">' + S.icon('shield', 18) + '</span><div>Garanties, retours et rappels<small>Tu es prévenu avant chaque date limite</small></div></div>' +
-        '</div>' +
-        '<form id="welcomeForm" class="welcome-form" novalidate autocomplete="on">' +
-          '<div class="form-grid two">' +
-            '<div class="field"><label for="wName">Ton prénom <span class="opt">facultatif</span></label><input class="input" id="wName" type="text" maxlength="40" placeholder="Ex. Alex" autocomplete="given-name"></div>' +
-            '<div class="field"><label for="wCurrency">Ta devise</label><select class="select" id="wCurrency">' + S.CURRENCIES.map(function (c) { return '<option value="' + c.code + '"' + (c.code === 'EUR' ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div>' +
-          '</div>' +
-          '<button type="submit" class="btn btn-primary btn-block" style="min-height:52px;border-radius:17px;font-size:15px">' + S.icon('arrow-up-right', 19) + ' Entrer dans SAVELY</button>' +
-        '</form>' +
-        '<div class="welcome-privacy">' + S.icon('lock', 13) + ' Pas de compte, pas de cloud : tout reste sur cet appareil.</div>' +
-      '</div>';
-    document.body.appendChild(el);
-    document.body.classList.add('no-scroll');
-    var form = el.querySelector('#welcomeForm');
-    form.addEventListener('submit', function (e) {
-      e.preventDefault();
-      var name = el.querySelector('#wName').value.trim().slice(0, 40);
-      var currency = el.querySelector('#wCurrency').value || 'EUR';
-      if (!S.CURRENCIES.some(function (c) { return c.code === currency; })) currency = 'EUR';
-      S.state.profile.name = name;
-      S.state.profile.currency = currency;
-      S.state.onboarded = true;
-      S.save();
-      el.remove();
-      document.body.classList.remove('no-scroll');
-      S.renderShell();
-      S.renderCurrent();
-      if (name) S.toast('Bienvenue, ' + name + ' !');
-      else S.toast('Bienvenue dans SAVELY.');
-    });
-  };
-
   S.boot = function () {
+    var bootEl = document.getElementById('boot');
     try {
-      S.loadState();
-      if (S.state.onboarded) S.generateNotifications();
-      S.renderShell();
-      S.renderCurrent();
-      if (!S.state.onboarded) S.showWelcome();
-      var bootEl = document.getElementById('boot');
+      var account = typeof S.accountsResume === 'function' ? S.accountsResume() : null;
+      if (account) {
+        if (S.state.onboarded && typeof S.generateNotifications === 'function') S.generateNotifications();
+        S.renderShell();
+        S.renderCurrent();
+      } else {
+        S.showAuthScreen();
+      }
       if (bootEl) {
         requestAnimationFrame(function () { bootEl.classList.add('done'); });
         setTimeout(function () { if (bootEl.parentNode) bootEl.remove(); }, 600);
       }
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function () {
-          navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function (e) { console.warn('Service worker', e); });
-        });
-      }
-      window.addEventListener('storage', S.debounce(function (e) {
-        if (e.key === S.STORAGE_KEY) { S.loadState(); if (document.getElementById('view')) S.refresh(); }
-      }, 300));
     } catch (err) {
       console.error('SAVELY boot error', err);
-      var b = document.getElementById('boot');
-      if (b) {
-        b.classList.remove('done');
-        b.innerHTML = '<img src="./icons/icon-192.png" alt="" width="64" height="64" style="border-radius:18px"><span style="letter-spacing:.02em;font-size:14px;max-width:300px;text-align:center;line-height:1.5">Impossible de démarrer SAVELY. Recharge la page ou vérifie que JavaScript est activé.</span>';
+      if (bootEl) {
+        bootEl.classList.remove('done');
+        bootEl.innerHTML = '<img src="./icons/icon-192.png" alt="" width="64" height="64" style="border-radius:18px"><span style="letter-spacing:.02em;font-size:14px;max-width:300px;text-align:center;line-height:1.5">Impossible de démarrer SAVELY. Recharge la page ou vérifie que JavaScript est activé.</span>';
       }
     }
+
+    if ('serviceWorker' in navigator) {
+      var register = function () {
+        navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function (e) { console.warn('Service worker', e); });
+      };
+      if (document.readyState === 'complete') register();
+      else window.addEventListener('load', register, { once: true });
+    }
+
+    window.addEventListener('storage', S.debounce(function (e) {
+      if (e.key === S.SESSION_KEY) { location.reload(); return; }
+      if (!S.account) return;
+      if (e.key === (S.activeStorageKey || S.STORAGE_KEY)) {
+        S.loadState();
+        if (document.getElementById('view')) S.refresh();
+      }
+    }, 300));
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', S.boot);
   else S.boot();
 })(window.SAVELY = window.SAVELY || {});
-

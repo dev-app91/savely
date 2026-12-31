@@ -1,7 +1,7 @@
 {
   "name": "SAVELY — Abonnements, achats, garanties",
   "short_name": "SAVELY",
-  "description": "Gère tes abonnements, achats, tickets, factures, garanties et retours. Une application locale, rapide et installable.",
+  "description": "Gère tes abonnements, achats, tickets, factures, garanties et retours dans un compte local sécurisé, installable et utilisable hors ligne.",
   "id": "./",
   "start_url": "./index.html",
   "scope": "./",
