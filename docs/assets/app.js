@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.7.1';
+  S.APP_VERSION = '3.8.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5013,6 +5013,7 @@
       var accountLine = acc ? '<div class="sum-pill"><span>Compte serveur</span><strong>' + S.esc(acc.email || '') + '</strong> ' + badge + '</div>' : '<div class="sum-pill"><span>Compte serveur</span><strong>Non synchronisé</strong></div>';
       var html = '<div class="page-head"><div><div class="eyebrow">Assistant SAVELY</div><h1 class="page-title">Aide IA</h1><p class="page-sub">Pose tes questions sur tes abonnements, ton budget, tes achats, tes garanties ou tes retours. Les réponses passent par un serveur sécurisé : aucune clé API n’est exposée dans ton navigateur.</p></div></div>';
       html += '<div class="pill-row">' + accountLine + '<div class="sum-pill"><span>Service</span><strong>Cloudflare Workers AI</strong></div></div>';
+      html += '<section class="panel" id="aiAvailability" aria-label="Disponibilité de l’assistant IA" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div style="font-weight:800"><span id="aiAvailDot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#f59e0b;margin-right:8px"></span><span id="aiAvailText">Vérification de l’IA…</span></div><div id="aiAvailSub" class="small muted" style="margin-top:4px">Contrôle de la connexion au serveur SAVELY.</div></div><button type="button" id="aiTestBtn" class="btn btn-soft btn-sm">Tester l’IA</button></section>';
       html += '<section class="panel" aria-label="Conversation avec l’assistant SAVELY"><div id="aiMessages" role="log" aria-live="polite" aria-label="Messages de l’assistant" style="display:flex;flex-direction:column;gap:10px;min-height:140px;margin-bottom:14px"><div class="small muted">Bonjour ! Je suis l’assistant d’aide SAVELY. Je ne vois pas tes données locales : décris simplement ta situation et je te réponds.</div></div>' +
         '<form id="aiForm" novalidate><div class="field"><label for="aiInput">Ton message</label><textarea id="aiInput" class="input" rows="3" maxlength="1500" placeholder="Ex. Comment repérer un abonnement que je n’utilise plus ?" style="min-height:86px;resize:vertical"></textarea></div><div class="action-row" style="margin-top:10px"><button type="submit" id="aiSend" class="btn btn-primary">' + S.icon('info', 16) + ' Envoyer</button><button type="button" id="aiClear" class="btn btn-ghost">Effacer</button></div></form>' +
         '<p class="tiny muted" style="margin-top:10px;line-height:1.55">Les réponses sont générées automatiquement et peuvent contenir des erreurs. Ne communique jamais de mot de passe, de numéro de carte bancaire ni de secret.</p></section>';
@@ -5033,6 +5034,36 @@
       if (S.googleConfigured && S.googleConfigured() && S.loadGoogleIdentity) { try { S.loadGoogleIdentity().catch(function () {}); } catch (e) {} }
       var form = view.querySelector('#aiForm'); var input = view.querySelector('#aiInput'); var box = view.querySelector('#aiMessages'); var send = view.querySelector('#aiSend'); var clear = view.querySelector('#aiClear');
       if (!form || !box) return;
+      var aiDot = view.querySelector('#aiAvailDot'), aiTxt = view.querySelector('#aiAvailText'), aiSub = view.querySelector('#aiAvailSub'), aiTest = view.querySelector('#aiTestBtn');
+      function setAiState(state, txt, sub) {
+        if (aiTxt) aiTxt.textContent = txt;
+        if (aiSub) aiSub.textContent = sub || '';
+        if (aiDot) aiDot.style.background = state === 'ok' ? '#10B981' : (state === 'checking' ? '#f59e0b' : '#ef4444');
+      }
+      async function checkAi(auto) {
+        if (!navigator.onLine) { setAiState('down', 'IA indisponible — hors connexion', 'Reconnecte-toi à Internet pour utiliser l’assistant.'); return false; }
+        if (auto) setAiState('checking', 'Vérification de l’IA…', 'Connexion au serveur SAVELY.');
+        try {
+          var r = await fetch(S.VERIFY_ENDPOINT + '/health', { cache: 'no-store' }); var d = await r.json();
+          if (!r.ok || !d.ok) throw new Error('Serveur indisponible');
+          setAiState('ok', 'IA disponible', 'Serveur connecté · réponses générées côté serveur sécurisé.');
+          return true;
+        } catch (e) { setAiState('down', 'IA indisponible', 'Le serveur SAVELY ne répond pas ou la connexion est coupée.'); return false; }
+      }
+      checkAi(true);
+      window.addEventListener('online', function () { checkAi(true); });
+      window.addEventListener('offline', function () { setAiState('down', 'IA indisponible — hors connexion', 'Reconnecte-toi à Internet pour utiliser l’assistant.'); });
+      if (aiTest) aiTest.addEventListener('click', async function () {
+        aiTest.disabled = true; setAiState('checking', 'Test de l’IA en cours…', 'Envoi d’une demande test au serveur.');
+        try {
+          var headers = { 'Content-Type': 'application/json' }; if (S.serverSession && S.serverSession.token) headers.Authorization = 'Bearer ' + S.serverSession.token;
+          var res = await fetch(S.VERIFY_ENDPOINT + '/ai/chat', { method: 'POST', headers: headers, body: JSON.stringify({ messages: [{ role: 'user', content: 'Réponds uniquement par OK.' }] }) });
+          var data = null; try { data = await res.json(); } catch (e) {}
+          if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'Réponse invalide.');
+          setAiState('ok', 'IA disponible — test réussi', 'Réponse reçue du serveur : ' + String(data.answer || '').slice(0, 80));
+        } catch (err) { setAiState('down', 'IA indisponible', (err && err.message) ? err.message : 'Le test a échoué.'); }
+        aiTest.disabled = false;
+      });
       var history = [];
       function bubble(role, text) {
         var el = document.createElement('div');
@@ -5353,7 +5384,7 @@
     if (!document.getElementById('savelyAiFab')) {
       var fab = document.createElement('button'); fab.id = 'savelyAiFab'; fab.type = 'button'; fab.className = 'savely-ai-fab'; fab.setAttribute('aria-label', 'Ouvrir l’assistant IA SAVELY'); fab.textContent = 'IA';
       var panel = document.createElement('div'); panel.id = 'savelyAiPanel'; panel.className = 'savely-ai-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Assistant IA SAVELY');
-      panel.innerHTML = '<div class="savely-ai-head"><span>Assistant IA</span><span><a href="aide-ia.html" style="color:#34D399;font-size:12px;margin-right:10px;text-decoration:none">Page complète</a><button type="button" id="savelyAiClose" aria-label="Fermer" style="background:none;border:0;color:#fff;font-size:19px;cursor:pointer">×</button></span></div><div class="savely-ai-body" id="savelyAiBody"><div class="savely-ai-msg bot">Bonjour, pose-moi une question sur tes abonnements, tes achats ou SAVELY.</div></div><form class="savely-ai-form" id="savelyAiForm"><input id="savelyAiInput" type="text" maxlength="1000" placeholder="Écris ton message…" aria-label="Message à l’assistant IA"><button type="submit">Envoyer</button></form>';
+      panel.innerHTML = '<div class="savely-ai-head"><span>Assistant IA <small id="savelyAiStatus" style="font-size:10px;font-weight:600;color:#34D399;margin-left:4px"></small></span><span><a href="aide-ia.html" style="color:#34D399;font-size:12px;margin-right:10px;text-decoration:none">Page complète</a><button type="button" id="savelyAiClose" aria-label="Fermer" style="background:none;border:0;color:#fff;font-size:19px;cursor:pointer">×</button></span></div><div class="savely-ai-body" id="savelyAiBody"><div class="savely-ai-msg bot">Bonjour, pose-moi une question sur tes abonnements, tes achats ou SAVELY.</div></div><form class="savely-ai-form" id="savelyAiForm"><input id="savelyAiInput" type="text" maxlength="1000" placeholder="Écris ton message…" aria-label="Message à l’assistant IA"><button type="submit">Envoyer</button></form>';
       document.body.appendChild(fab); document.body.appendChild(panel);
       var history = [];
       function addMsg(role, text) { var b = document.getElementById('savelyAiBody'); var d = document.createElement('div'); d.className = 'savely-ai-msg ' + (role === 'user' ? 'user' : 'bot'); d.textContent = text; b.appendChild(d); b.scrollTop = b.scrollHeight; }
@@ -5384,4 +5415,30 @@
   S.renderCurrent = function () { var r = origRender.apply(S, arguments); try { setTimeout(S.enhanceGlobalUI, 0); } catch (e) {} return r; };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(S.enhanceGlobalUI, 0); });
   else setTimeout(S.enhanceGlobalUI, 0);
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.8 — thème premium connexion et statut IA */
+(function (S) {
+  'use strict';
+  function injectTheme() {
+    if (document.getElementById('savely38-styles')) return;
+    var st = document.createElement('style'); st.id = 'savely38-styles';
+    st.textContent = 'body .auth-screen{background:radial-gradient(900px 500px at 12% 8%,rgba(16,185,129,.18),transparent 55%),radial-gradient(800px 480px at 90% 88%,rgba(52,211,153,.12),transparent 55%),linear-gradient(160deg,#06110d 0%,#081611 48%,#050c0a 100%)!important;padding:28px 18px!important}body .auth-screen .auth-shell{max-width:1180px;gap:34px;align-items:center}body .auth-screen .auth-card{background:linear-gradient(180deg,rgba(17,30,26,.94),rgba(8,17,14,.97))!important;border:1px solid rgba(52,211,153,.24)!important;border-radius:28px!important;box-shadow:0 34px 90px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.07)!important;backdrop-filter:blur(22px);padding:32px!important}body .auth-screen .auth-card-head h2{font-size:27px!important;letter-spacing:-.035em;font-weight:900}body .auth-screen .auth-hero h1{font-size:clamp(34px,4.6vw,58px)!important;line-height:1.04;letter-spacing:-.045em;font-weight:900}body .auth-screen .auth-hero h1 em{color:#34D399!important;font-style:normal}body .auth-screen .auth-kicker{border:1px solid rgba(52,211,153,.25);background:rgba(16,185,129,.09);padding:7px 12px;border-radius:999px;display:inline-flex;gap:7px;align-items:center}body .auth-screen .auth-feature{background:rgba(255,255,255,.035)!important;border:1px solid rgba(255,255,255,.07)!important;border-radius:18px!important;padding:13px!important}body .auth-screen .auth-tabs{background:rgba(255,255,255,.045)!important;border:1px solid rgba(255,255,255,.06)!important;border-radius:16px!important;padding:4px!important;gap:4px!important}body .auth-screen .auth-tabs button{border-radius:12px!important;padding:10px 12px!important;font-weight:800}body .auth-screen .auth-tabs button.active{background:linear-gradient(135deg,#10B981,#34D399)!important;color:#03130d!important;box-shadow:0 7px 20px rgba(16,185,129,.3)!important}body .auth-screen .input{height:50px!important;border-radius:14px!important;background:rgba(5,14,11,.72)!important;border:1px solid rgba(255,255,255,.13)!important;padding:0 14px!important;font-size:15px!important;transition:border-color .18s,box-shadow .18s}body .auth-screen .input:focus{border-color:#34D399!important;box-shadow:0 0 0 4px rgba(16,185,129,.15)!important;outline:none!important}body .auth-screen .auth-submit{height:51px!important;border-radius:15px!important;font-weight:900!important;font-size:15px!important;background:linear-gradient(135deg,#10B981,#34D399)!important;color:#03130d!important;box-shadow:0 12px 30px rgba(16,185,129,.3)!important}body .auth-screen .btn-primary:hover{filter:brightness(1.06);transform:translateY(-1px)}body .auth-screen .pwd-toggle{border-radius:12px!important}body .auth-screen .auth-footnote{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:14px;padding:11px 12px;line-height:1.55}body .auth-screen .auth-card-head .auth-card-icon{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:rgba(16,185,129,.14);border:1px solid rgba(52,211,153,.28)}@media(max-width:860px){body .auth-screen{padding:16px 12px!important}body .auth-screen .auth-card{padding:22px!important;border-radius:24px!important}body .auth-screen .auth-hero h1{font-size:32px!important}}';
+    document.head.appendChild(st);
+  }
+  async function updateFabStatus() {
+    var el = document.getElementById('savelyAiStatus'); if (!el) return;
+    if (!navigator.onLine) { el.textContent = '· indisponible'; el.style.color = '#f87171'; return; }
+    el.textContent = '· vérification…'; el.style.color = '#fbbf24';
+    try {
+      var r = await fetch(S.VERIFY_ENDPOINT + '/health', { cache: 'no-store' }); var d = await r.json();
+      if (!r.ok || !d.ok) throw new Error('down');
+      el.textContent = '· disponible'; el.style.color = '#34D399';
+    } catch (e) { el.textContent = '· indisponible'; el.style.color = '#f87171'; }
+  }
+  S.updateAiFabStatus = updateFabStatus;
+  function bootTheme() { injectTheme(); setTimeout(updateFabStatus, 400); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootTheme); else bootTheme();
+  window.addEventListener('online', updateFabStatus);
+  window.addEventListener('offline', updateFabStatus);
 })(window.SAVELY = window.SAVELY || {});
