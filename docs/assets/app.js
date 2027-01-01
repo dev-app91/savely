@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.3.0';
+  S.APP_VERSION = '3.3.1';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -664,6 +664,9 @@
     try { sessionStorage.removeItem(S.SESSION_KEY); } catch (e) {}
     try { localStorage.removeItem(S.SESSION_KEY); } catch (e2) {}
   }
+  S.readSession = readSession;
+  S.writeSession = writeSession;
+  S.clearSession = clearSession;
   var PBKDF2_ITERATIONS = 180000;
   /* Vérification e-mail côté serveur : Cloudflare Worker + KV + EmailJS avec clé privée. */
   S.VERIFY_ENDPOINT = 'https://savely-email-verify.mahe-savely.workers.dev';
@@ -925,7 +928,7 @@
     S.account = acc;
     S.activeStorageKey = key;
     S.state = state;
-    writeSession({ accountId: acc.id, startedAt: now, lastSeenAt: now });
+    S.writeSession({ accountId: acc.id, startedAt: now, lastSeenAt: now });
     try { if (typeof S.celebrate === 'function') S.celebrate(); } catch (e5) {}
     return acc;
   };
@@ -947,7 +950,7 @@
     S.accountsSaveList(list);
     S.account = acc;
     S.activeStorageKey = S.stateStorageKey(acc.id);
-    writeSession({ accountId: acc.id, startedAt: Date.now(), lastSeenAt: Date.now() });
+    S.writeSession({ accountId: acc.id, startedAt: Date.now(), lastSeenAt: Date.now() });
     S.loadState();
     if (!S.state.onboarded) {
       S.state.onboarded = true;
@@ -1801,7 +1804,7 @@
         try { frame.contentWindow.postMessage({ type: 'savely-heic', id: id, file: file }, '*'); }
         catch (e) { finish(new Error('La conversion HEIC a échoué. Exporte la photo en JPG depuis Photos puis réessaie.')); }
       }, { once: true });
-      frame.src = new URL('./assets/heic-converter.html?v=3.3.0', document.baseURI).href;
+      frame.src = new URL('./assets/heic-converter.html?v=3.3.1', document.baseURI).href;
       document.body.appendChild(frame);
     });
   };
@@ -1876,11 +1879,11 @@
     if (pdfLibPromise) return pdfLibPromise;
     pdfLibPromise = new Promise(function (resolve, reject) {
       var s = document.createElement('script');
-      s.src = new URL('./assets/vendor/pdf.min.js?v=3.3.0', document.baseURI).href;
+      s.src = new URL('./assets/vendor/pdf.min.js?v=3.3.1', document.baseURI).href;
       s.async = true;
       s.onload = function () {
         if (window.pdfjsLib) {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.3.0', document.baseURI).href;
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.3.1', document.baseURI).href;
           resolve(window.pdfjsLib);
         } else { pdfLibPromise = null; reject(new Error('Lecteur PDF indisponible.')); }
       };
@@ -1942,8 +1945,8 @@
   S.docViewerURL = function (doc, url) {
     var name = S.esc((doc && doc.name) || 'Document');
     var isPdf = doc && doc.mime === 'application/pdf';
-    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.3.0', document.baseURI).href;
-    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.3.0', document.baseURI).href;
+    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.3.1', document.baseURI).href;
+    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.3.1', document.baseURI).href;
     var body;
     if (isPdf) {
       var jsUrl = JSON.stringify(url);
@@ -4634,7 +4637,7 @@
       S.accountsSaveList(list);
       S.account = existing;
       S.activeStorageKey = S.stateStorageKey(existing.id);
-      writeSession({ accountId: existing.id, startedAt: Date.now(), lastSeenAt: Date.now() });
+      S.writeSession({ accountId: existing.id, startedAt: Date.now(), lastSeenAt: Date.now() });
       S.loadState();
       if (!S.state.onboarded) { S.state.onboarded = true; if (!S.state.profile.name) S.state.profile.name = existing.name || ''; S.save(); }
       return { acc: existing, isNew: false, linked: linked };
@@ -4655,7 +4658,7 @@
     try { S.accountsSaveList(fresh); } catch (e3) { try { localStorage.removeItem(key); } catch (e4) {} throw e3; }
     if (legacy) { try { localStorage.removeItem(S.STORAGE_KEY); localStorage.removeItem(S.OLD_SUBS_KEY); localStorage.removeItem(S.OLD_PURCHASES_KEY); } catch (e5) {} }
     S.account = acc; S.activeStorageKey = key; S.state = state;
-    writeSession({ accountId: acc.id, startedAt: now, lastSeenAt: now });
+    S.writeSession({ accountId: acc.id, startedAt: now, lastSeenAt: now });
     try { if (typeof S.celebrate === 'function') S.celebrate(); } catch (e7) {}
     return { acc: acc, isNew: true, linked: false };
   };
