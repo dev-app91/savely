@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.0.0';
+  S.APP_VERSION = '4.1.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -669,7 +669,7 @@
   S.readSession = readSession;
   S.writeSession = writeSession;
   S.clearSession = clearSession;
-  var PBKDF2_ITERATIONS = 180000;
+  var PBKDF2_ITERATIONS = 310000;
   /* Vérification e-mail côté serveur : Cloudflare Worker + KV + EmailJS avec clé privée. */
   S.VERIFY_ENDPOINT = 'https://savely-email-verify.mahe-savely.workers.dev';
   /* Clé publique Turnstile (widget Cloudflare) — renseignée lors de la configuration du service. */
@@ -895,7 +895,7 @@
     var currency = String(opts.currency || 'EUR');
     if (name.length < 2) throw new Error('Indique ton prénom (2 caractères minimum).');
     if (!validEmail(email)) throw new Error('Saisis une adresse e-mail valide.');
-    if (pass.length < 8) throw new Error('Le mot de passe doit contenir au moins 8 caractères.');
+    if (pass.length < 10) throw new Error('Le mot de passe doit contenir au moins 10 caractères.');
     var list = S.accountsList();
     if (list.some(function (a) { return normEmail(a.email) === email; })) throw new Error('Un compte utilise déjà cette adresse e-mail sur cet appareil.');
     if (!S.CURRENCIES.some(function (c) { return c.code === currency; })) currency = 'EUR';
@@ -947,6 +947,9 @@
     if (!acc.hash) throw new Error('Ce compte utilise la connexion Google. Clique sur « Continuer avec Google » pour te connecter.');
     var hash = await derivePassword(password, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
     if (!sameHash(hash, acc.hash)) throw new Error(generic);
+    if ((acc.iterations || 180000) < PBKDF2_ITERATIONS) {
+      try { acc.hash = await derivePassword(password, acc.salt, PBKDF2_ITERATIONS); acc.iterations = PBKDF2_ITERATIONS; acc.rehashedAt = Date.now(); } catch (eRehash) {}
+    }
     acc.lastLoginAt = Date.now();
     acc.updatedAt = Date.now();
     S.accountsSaveList(list);
@@ -967,6 +970,7 @@
     try { localStorage.removeItem(S.SESSION_KEY); } catch (eOld) {}
     var sess = readSession();
     if (!sess || !sess.accountId) return null;
+    if (!sess.startedAt || (Date.now() - Number(sess.startedAt)) > 24 * 3600 * 1000) { clearSession(); return null; }
     var acc = S.accountsById(sess.accountId);
     if (!acc) { clearSession(); return null; }
     S.account = acc;
@@ -982,6 +986,7 @@
 
   S.accountsLogout = function () {
     try { S.save(); } catch (e) {}
+    try { if (typeof S.serverLogout === 'function') S.serverLogout(); } catch (eSrv) {}
     clearSession();
     S.account = null;
     S.activeStorageKey = null;
@@ -1013,7 +1018,7 @@
   S.accountsChangePassword = async function (currentPwd, newPwd) {
     if (!S.account) throw new Error('Aucun compte connecté.');
     newPwd = String(newPwd || '');
-    if (newPwd.length < 8) throw new Error('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+    if (newPwd.length < 10) throw new Error('Le nouveau mot de passe doit contenir au moins 10 caractères.');
     var list = S.accountsList();
     var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
     if (!acc) throw new Error('Compte introuvable.');
@@ -4988,12 +4993,14 @@
   'use strict';
   S.SERVER_SESSION_KEY = 'savely:serverSession:v1';
   S.loadServerSession = function () {
-    try { var raw = localStorage.getItem(S.SERVER_SESSION_KEY); var obj = raw ? JSON.parse(raw) : null; return obj && obj.token ? obj : null; } catch (e) { return null; }
+    try { localStorage.removeItem(S.SERVER_SESSION_KEY); } catch (eOld) {}
+    try { var raw = sessionStorage.getItem(S.SERVER_SESSION_KEY); var obj = raw ? JSON.parse(raw) : null; return obj && obj.token ? obj : null; } catch (e) { return null; }
   };
   S.serverSession = S.loadServerSession();
   S.saveServerSession = function (obj) {
     S.serverSession = obj || null;
-    try { if (obj) localStorage.setItem(S.SERVER_SESSION_KEY, JSON.stringify(obj)); else localStorage.removeItem(S.SERVER_SESSION_KEY); } catch (e) {}
+    try { if (obj) sessionStorage.setItem(S.SERVER_SESSION_KEY, JSON.stringify(obj)); else sessionStorage.removeItem(S.SERVER_SESSION_KEY); } catch (e) {}
+    try { localStorage.removeItem(S.SERVER_SESSION_KEY); } catch (eOld2) {}
   };
   S.serverGoogleSync = async function (credential) {
     if (!credential) return null;
@@ -5003,7 +5010,14 @@
     S.saveServerSession({ token: data.token, account: data.account });
     return data.account;
   };
-  S.serverLogout = function () { S.saveServerSession(null); };
+  S.serverLogout = function () {
+    var sess = S.serverSession;
+    S.saveServerSession(null);
+    if (!sess || !sess.token) return;
+    try {
+      fetch(S.VERIFY_ENDPOINT + '/account/logout', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + sess.token }, body: '{}' }).catch(function () {});
+    } catch (e) {}
+  };
 
   S.PAGES = S.PAGES || {};
   S.PAGES.ai = {
