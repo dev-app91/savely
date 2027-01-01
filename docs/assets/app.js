@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.8.0';
+  S.APP_VERSION = '3.9.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5441,4 +5441,74 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootTheme); else bootTheme();
   window.addEventListener('online', updateFabStatus);
   window.addEventListener('offline', updateFabStatus);
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.9 — guide utilisateur, visite de démarrage et options d’affichage */
+(function (S) {
+  'use strict';
+  var KEY = 'savely:prefs:v1';
+  function loadPrefs() { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function savePrefs(p) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch (e) {} }
+  function applyPrefs() {
+    var p = loadPrefs();
+    document.documentElement.classList.toggle('savely-large-text', !!p.largeText);
+    document.documentElement.classList.toggle('savely-reduce-motion', !!p.reduceMotion);
+    var fab = document.getElementById('savelyAiFab'), panel = document.getElementById('savelyAiPanel');
+    if (fab) fab.style.display = p.hideFab ? 'none' : 'flex';
+    if (p.hideFab && panel) panel.classList.remove('open');
+  }
+  function injectStyles() {
+    if (document.getElementById('savely39-styles')) return;
+    var st = document.createElement('style'); st.id = 'savely39-styles';
+    st.textContent = 'html.savely-large-text{font-size:112.5%}html.savely-reduce-motion *,html.savely-reduce-motion *::before,html.savely-reduce-motion *::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}.savely-help-btn{position:fixed;left:16px;bottom:82px;z-index:9499;border:1px solid rgba(52,211,153,.4);background:rgba(10,21,18,.94);color:#d8f7e9;border-radius:999px;padding:11px 15px;font-weight:800;font-size:13px;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,.35);display:flex;align-items:center;gap:7px}.savely-help-panel{position:fixed;left:16px;bottom:140px;z-index:9502;width:min(380px,calc(100vw - 32px));max-height:min(74vh,620px);overflow:auto;background:#0b1512;color:#eef7f3;border:1px solid rgba(52,211,153,.3);border-radius:22px;padding:16px;box-shadow:0 24px 70px rgba(0,0,0,.55);display:none}.savely-help-panel.open{display:block}.savely-help-head{display:flex;justify-content:space-between;align-items:center;font-weight:900;font-size:17px;margin-bottom:6px}.savely-help-sub{font-size:12px;color:#9fb8ae;line-height:1.5;margin-bottom:12px}.savely-step{display:flex;gap:10px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:14px;margin-bottom:8px;text-decoration:none;color:inherit}.savely-step:hover{border-color:rgba(52,211,153,.45);background:rgba(16,185,129,.06)}.savely-step-num{width:25px;height:25px;border-radius:50%;background:rgba(16,185,129,.18);color:#34D399;font-weight:900;display:grid;place-items:center;flex:0 0 25px;font-size:12px}.savely-step strong{display:block;font-size:13px;margin-bottom:2px}.savely-step span{font-size:11.5px;color:#9fb8ae;line-height:1.45}.savely-pref{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:13px}.savely-pref input{accent-color:#10B981;width:18px;height:18px}.savely-guide-modal{position:fixed;inset:0;z-index:9700;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px}.savely-guide-card{width:min(560px,100%);max-height:88vh;overflow:auto;background:linear-gradient(180deg,#12231e,#08120f);color:#eef7f3;border:1px solid rgba(52,211,153,.35);border-radius:24px;padding:24px;box-shadow:0 30px 80px rgba(0,0,0,.6)}.savely-guide-card h2{margin:0 0 6px;font-size:23px;letter-spacing:-.03em}.savely-guide-card p{font-size:13px;color:#a8c0b7;line-height:1.55;margin:0 0 15px}';
+    document.head.appendChild(st);
+  }
+  function openHelp() {
+    var p = document.getElementById('savelyHelpPanel');
+    if (p) { p.classList.toggle('open'); return; }
+    p = document.createElement('div'); p.id = 'savelyHelpPanel'; p.className = 'savely-help-panel'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', 'Guide SAVELY');
+    var prefs = loadPrefs();
+    p.innerHTML = '<div class="savely-help-head"><span>Guide SAVELY</span><button type="button" id="savelyHelpClose" aria-label="Fermer" style="background:none;border:0;color:#fff;font-size:20px;cursor:pointer">×</button></div><div class="savely-help-sub">SAVELY sert à suivre ce que tu paies : abonnements, achats, factures et garanties. Commence par une étape, tout reste sur ton appareil sauf si tu choisis de synchroniser.</div>' +
+      '<a class="savely-step" href="abonnements.html"><span class="savely-step-num">1</span><div><strong>Ajouter un abonnement</strong><span>Note le prix, la fréquence et la date de renouvellement pour voir ton coût mensuel et annuel.</span></div></a>' +
+      '<a class="savely-step" href="achats.html"><span class="savely-step-num">2</span><div><strong>Ajouter un achat ou scanner un ticket</strong><span>Garde la date, le montant et le magasin ; le bouton Lire un ticket peut remplir les champs depuis une photo.</span></div></a>' +
+      '<a class="savely-step" href="documents.html"><span class="savely-step-num">3</span><div><strong>Classer factures et documents</strong><span>Range tes justificatifs, garanties et retours pour les retrouver facilement.</span></div></a>' +
+      '<a class="savely-step" href="aide-ia.html"><span class="savely-step-num">4</span><div><strong>Synchroniser ou demander à l’IA</strong><span>La synchronisation est optionnelle et demande ton accord. L’IA répond à tes questions depuis la page Aide IA.</span></div></a>' +
+      '<div style="margin:14px 0 4px;font-weight:900;font-size:14px">Options d’affichage</div>' +
+      '<label class="savely-pref"><span>Grand texte (plus lisible)</span><input type="checkbox" id="prefLarge"' + (prefs.largeText ? ' checked' : '') + '></label>' +
+      '<label class="savely-pref"><span>Réduire les animations</span><input type="checkbox" id="prefMotion"' + (prefs.reduceMotion ? ' checked' : '') + '></label>' +
+      '<label class="savely-pref"><span>Masquer le bouton IA flottant</span><input type="checkbox" id="prefHideFab"' + (prefs.hideFab ? ' checked' : '') + '></label>' +
+      '<button type="button" id="savelyReplayGuide" class="btn btn-soft btn-sm" style="margin-top:12px">Revoir le guide de démarrage</button>';
+    document.body.appendChild(p);
+    p.querySelector('#savelyHelpClose').addEventListener('click', function () { p.classList.remove('open'); });
+    function bind(id, key) { var el = p.querySelector(id); if (!el) return; el.addEventListener('change', function () { var pr = loadPrefs(); pr[key] = el.checked; savePrefs(pr); applyPrefs(); S.toast(el.checked ? 'Option activée.' : 'Option désactivée.'); }); }
+    bind('#prefLarge', 'largeText'); bind('#prefMotion', 'reduceMotion'); bind('#prefHideFab', 'hideFab');
+    p.querySelector('#savelyReplayGuide').addEventListener('click', function () { p.classList.remove('open'); var pr = loadPrefs(); pr.guideDone = false; savePrefs(pr); showWelcome(true); });
+  }
+  function showWelcome(force) {
+    if (document.getElementById('savelyWelcome')) return;
+    if (document.getElementById('authScreen')) return;
+    var prefs = loadPrefs(); if (prefs.guideDone && !force) return;
+    var m = document.createElement('div'); m.id = 'savelyWelcome'; m.className = 'savely-guide-modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Bienvenue dans SAVELY');
+    m.innerHTML = '<div class="savely-guide-card"><div class="eyebrow" style="color:#34D399;font-weight:800;font-size:11px;letter-spacing:.12em;text-transform:uppercase;margin-bottom:7px">Bienvenue dans SAVELY</div><h2>Ton argent, simple à suivre</h2><p>Voici comment commencer en 4 étapes. Tu peux tout faire à ton rythme, et rien n’est partagé sans ton accord.</p>' +
+      '<div class="savely-step"><span class="savely-step-num">1</span><div><strong>Ajoute tes abonnements</strong><span>Renseigne le nom, le montant et la fréquence : SAVELY calcule le total par mois et par an.</span></div></div>' +
+      '<div class="savely-step"><span class="savely-step-num">2</span><div><strong>Note tes achats et scanne un ticket</strong><span>Dans Achats, ajoute un achat ou utilise « Lire un ticket » avec une photo pour remplir les montants.</span></div></div>' +
+      '<div class="savely-step"><span class="savely-step-num">3</span><div><strong>Range tes documents</strong><span>Factures, garanties et retours sont classés dans Documents et Garanties.</span></div></div>' +
+      '<div class="savely-step"><span class="savely-step-num">4</span><div><strong>Utilise l’aide si besoin</strong><span>Le bouton Guide en bas à gauche explique chaque page. Aide IA répond à tes questions ; la synchronisation reste optionnelle.</span></div></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button type="button" id="savelyWelcomeStart" class="btn btn-primary">C’est parti</button><a class="btn btn-ghost" href="abonnements.html">Ajouter un abonnement</a></div></div>';
+    document.body.appendChild(m);
+    m.querySelector('#savelyWelcomeStart').addEventListener('click', function () { var pr = loadPrefs(); pr.guideDone = true; savePrefs(pr); m.remove(); });
+  }
+  S.enhanceGuideUI = function () {
+    injectStyles(); applyPrefs();
+    if (document.getElementById('authScreen')) return;
+    if (!document.getElementById('savelyHelpBtn')) {
+      var b = document.createElement('button'); b.id = 'savelyHelpBtn'; b.type = 'button'; b.className = 'savely-help-btn'; b.setAttribute('aria-label', 'Ouvrir le guide SAVELY'); b.innerHTML = '? Guide';
+      b.addEventListener('click', openHelp); document.body.appendChild(b);
+    }
+    if (document.body.dataset.page === 'dashboard') setTimeout(function () { showWelcome(false); }, 500);
+  };
+  var orig = S.renderCurrent;
+  S.renderCurrent = function () { var r = orig.apply(S, arguments); try { setTimeout(S.enhanceGuideUI, 0); } catch (e) {} return r; };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(S.enhanceGuideUI, 100); }); else setTimeout(S.enhanceGuideUI, 100);
+  window.addEventListener('online', applyPrefs);
 })(window.SAVELY = window.SAVELY || {});
