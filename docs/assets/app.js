@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.3.1';
+  S.APP_VERSION = '3.4.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -17,6 +17,7 @@
     { id: 'warranties', label: 'Garanties & retours', short: 'Garanties', href: 'garanties.html', icon: 'shield' },
     { id: 'promotions', label: 'Promotions & économies', short: 'Promos', href: 'promotions.html', icon: 'tag' },
     { id: 'notifications', label: 'Notifications', short: 'Alertes', href: 'notifications.html', icon: 'bell' },
+    { id: 'ai', label: 'Aide IA', short: 'IA', href: 'aide-ia.html', icon: 'info' },
     { id: 'settings', label: 'Paramètres', short: 'Réglages', href: 'parametres.html', icon: 'settings' }
   ];
 
@@ -26,6 +27,7 @@
     purchases: { title: 'Achats', heading: 'Achats', sub: 'Garde une trace claire de ce que tu as acheté, où et pour combien.', eyebrow: 'Mes dépenses' },
     documents: { title: 'Documents', heading: 'Tickets & factures', sub: 'Importe, range et retrouve tes justificatifs, même hors ligne.', eyebrow: 'Mes preuves' },
     warranties: { title: 'Garanties & retours', heading: 'Garanties & retours', sub: 'N’oublie plus une date limite de garantie ou de retour.', eyebrow: 'Sous surveillance' },
+    ai: { title: 'Aide IA', heading: 'Aide IA', sub: 'Un assistant pour t’aider à mieux gérer tes abonnements, achats et garanties.', eyebrow: 'Assistant SAVELY' },
     promotions: { title: 'Promotions & économies', heading: 'Promotions & économies', sub: 'Repère les économies réelles et garde tes bons plans à portée.', eyebrow: 'Moins dépenser' },
     notifications: { title: 'Notifications', heading: 'Notifications', sub: 'Tous tes rappels utiles, réunis au même endroit.', eyebrow: 'Rappels' },
     settings: { title: 'Paramètres', heading: 'Paramètres', sub: 'Ton profil, tes rappels et tes données.', eyebrow: 'Mon application' }
@@ -1166,12 +1168,13 @@
       if (!slot) return;
       S.mountGoogleButton(slot, {
         text: 'continue_with',
-        onProfile: function (profile) {
+        onProfile: function (profile, credential) {
           try {
             var res = S.googleAccountFor(profile);
             var who = res.acc.name ? ', ' + res.acc.name : '';
             var msg = res.isNew ? ('Bienvenue' + who + ' ! Ton compte Google est connecté.') : (res.linked ? 'Compte Google associé. Bonjour' + who + ' !' : 'Bonjour' + who + ' !');
             S.accountsAfterLogin(msg);
+            if (credential && typeof S.serverGoogleSync === 'function') S.serverGoogleSync(credential).then(function (acc) { if (acc && acc.role === 'admin') S.toast('Compte serveur administrateur synchronisé.'); }).catch(function (e) { console.warn('SAVELY serveur', e && e.message); });
           } catch (err) { S.toast(err && err.message ? err.message : 'Connexion Google impossible.', 'error'); }
         },
         onError: function (err) { console.warn('SAVELY Google', err && err.message); }
@@ -1804,7 +1807,7 @@
         try { frame.contentWindow.postMessage({ type: 'savely-heic', id: id, file: file }, '*'); }
         catch (e) { finish(new Error('La conversion HEIC a échoué. Exporte la photo en JPG depuis Photos puis réessaie.')); }
       }, { once: true });
-      frame.src = new URL('./assets/heic-converter.html?v=3.3.1', document.baseURI).href;
+      frame.src = new URL('./assets/heic-converter.html?v=3.4.0', document.baseURI).href;
       document.body.appendChild(frame);
     });
   };
@@ -1879,11 +1882,11 @@
     if (pdfLibPromise) return pdfLibPromise;
     pdfLibPromise = new Promise(function (resolve, reject) {
       var s = document.createElement('script');
-      s.src = new URL('./assets/vendor/pdf.min.js?v=3.3.1', document.baseURI).href;
+      s.src = new URL('./assets/vendor/pdf.min.js?v=3.4.0', document.baseURI).href;
       s.async = true;
       s.onload = function () {
         if (window.pdfjsLib) {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.3.1', document.baseURI).href;
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.4.0', document.baseURI).href;
           resolve(window.pdfjsLib);
         } else { pdfLibPromise = null; reject(new Error('Lecteur PDF indisponible.')); }
       };
@@ -1945,8 +1948,8 @@
   S.docViewerURL = function (doc, url) {
     var name = S.esc((doc && doc.name) || 'Document');
     var isPdf = doc && doc.mime === 'application/pdf';
-    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.3.1', document.baseURI).href;
-    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.3.1', document.baseURI).href;
+    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.4.0', document.baseURI).href;
+    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.4.0', document.baseURI).href;
     var body;
     if (isPdf) {
       var jsUrl = JSON.stringify(url);
@@ -4710,7 +4713,7 @@
       activeGoogleCallback = function (response) {
         try {
           var profile = S.googleProfileFromCredential(response && response.credential);
-          if (typeof opts.onProfile === 'function') opts.onProfile(profile);
+          if (typeof opts.onProfile === 'function') opts.onProfile(profile, response && response.credential);
         } catch (err) {
           if (typeof opts.onError === 'function') opts.onError(err); else S.toast(err && err.message ? err.message : 'Connexion Google impossible.', 'error');
         }
@@ -4976,6 +4979,91 @@
       if (!date) { m = lines[i].match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/); if (m) { var dd = Number(m[1]), mm = Number(m[2]), yy = Number(m[3]); if (mm > 0 && mm <= 12 && dd > 0 && dd <= 31) date = yy + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0'); } else { m = lines[i].match(/\b(20\d{2})-(\d{2})-(\d{2})\b/); if (m) date = m[0]; } }
     }
     return { store: store, date: date, amount: amount, text: text, lines: lines.length };
+  };
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.4 — compte serveur sécurisé et page Aide IA (Workers AI) */
+(function (S) {
+  'use strict';
+  S.SERVER_SESSION_KEY = 'savely:serverSession:v1';
+  S.loadServerSession = function () {
+    try { var raw = localStorage.getItem(S.SERVER_SESSION_KEY); var obj = raw ? JSON.parse(raw) : null; return obj && obj.token ? obj : null; } catch (e) { return null; }
+  };
+  S.serverSession = S.loadServerSession();
+  S.saveServerSession = function (obj) {
+    S.serverSession = obj || null;
+    try { if (obj) localStorage.setItem(S.SERVER_SESSION_KEY, JSON.stringify(obj)); else localStorage.removeItem(S.SERVER_SESSION_KEY); } catch (e) {}
+  };
+  S.serverGoogleSync = async function (credential) {
+    if (!credential) return null;
+    var res = await fetch(S.VERIFY_ENDPOINT + '/account/google', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential: credential }) });
+    var data = null; try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data || !data.ok || !data.token) throw new Error((data && data.message) || 'Synchronisation du compte serveur impossible.');
+    S.saveServerSession({ token: data.token, account: data.account });
+    return data.account;
+  };
+  S.serverLogout = function () { S.saveServerSession(null); };
+
+  S.PAGES = S.PAGES || {};
+  S.PAGES.ai = {
+    html: function () {
+      var sess = S.serverSession;
+      var acc = sess && sess.account ? sess.account : null;
+      var badge = acc && acc.role === 'admin' ? '<span class="badge badge-green">Administrateur</span>' : '';
+      var accountLine = acc ? '<div class="sum-pill"><span>Compte serveur</span><strong>' + S.esc(acc.email || '') + '</strong> ' + badge + '</div>' : '<div class="sum-pill"><span>Compte serveur</span><strong>Non synchronisé</strong></div>';
+      var html = '<div class="page-head"><div><div class="eyebrow">Assistant SAVELY</div><h1 class="page-title">Aide IA</h1><p class="page-sub">Pose tes questions sur tes abonnements, ton budget, tes achats, tes garanties ou tes retours. Les réponses passent par un serveur sécurisé : aucune clé API n’est exposée dans ton navigateur.</p></div></div>';
+      html += '<div class="pill-row">' + accountLine + '<div class="sum-pill"><span>Service</span><strong>Cloudflare Workers AI</strong></div></div>';
+      html += '<section class="panel" aria-label="Conversation avec l’assistant SAVELY"><div id="aiMessages" role="log" aria-live="polite" aria-label="Messages de l’assistant" style="display:flex;flex-direction:column;gap:10px;min-height:140px;margin-bottom:14px"><div class="small muted">Bonjour ! Je suis l’assistant d’aide SAVELY. Je ne vois pas tes données locales : décris simplement ta situation et je te réponds.</div></div>' +
+        '<form id="aiForm" novalidate><div class="field"><label for="aiInput">Ton message</label><textarea id="aiInput" class="input" rows="3" maxlength="1500" placeholder="Ex. Comment repérer un abonnement que je n’utilise plus ?" style="min-height:86px;resize:vertical"></textarea></div><div class="action-row" style="margin-top:10px"><button type="submit" id="aiSend" class="btn btn-primary">' + S.icon('info', 16) + ' Envoyer</button><button type="button" id="aiClear" class="btn btn-ghost">Effacer</button></div></form>' +
+        '<p class="tiny muted" style="margin-top:10px;line-height:1.55">Les réponses sont générées automatiquement et peuvent contenir des erreurs. Ne communique jamais de mot de passe, de numéro de carte bancaire ni de secret.</p></section>';
+      if (acc && acc.role === 'admin') {
+        html += '<section class="panel" aria-label="Administration des comptes" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('shield', 18) + ' Administration des comptes serveur</div></div><button type="button" id="adminLoad" class="btn btn-soft btn-sm">Afficher les comptes</button><div id="adminUsers" class="small" style="margin-top:10px"></div></section>';
+      }
+      return html;
+    },
+    mount: function (view) {
+      var form = view.querySelector('#aiForm'); var input = view.querySelector('#aiInput'); var box = view.querySelector('#aiMessages'); var send = view.querySelector('#aiSend'); var clear = view.querySelector('#aiClear');
+      if (!form || !box) return;
+      var history = [];
+      function bubble(role, text) {
+        var el = document.createElement('div');
+        el.setAttribute('data-role', role);
+        el.style.cssText = 'max-width:92%;padding:10px 12px;border-radius:14px;line-height:1.55;white-space:pre-wrap;word-break:break-word;' + (role === 'user' ? 'align-self:flex-end;background:#10B981;color:#04110C;font-weight:600;' : 'align-self:flex-start;background:rgba(255,255,255,.07);color:#EAF4F0;border:1px solid rgba(255,255,255,.08);');
+        el.textContent = text;
+        box.appendChild(el); box.scrollIntoView({ block: 'nearest' });
+      }
+      form.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        var text = input.value.trim(); if (!text || send.disabled) return;
+        bubble('user', text); input.value = ''; history.push({ role: 'user', content: text });
+        if (history.length > 12) history = history.slice(-12);
+        send.disabled = true; var old = send.innerHTML; send.innerHTML = '<span class="spinner"></span> Réflexion…';
+        try {
+          var headers = { 'Content-Type': 'application/json' };
+          if (S.serverSession && S.serverSession.token) headers['Authorization'] = 'Bearer ' + S.serverSession.token;
+          var res = await fetch(S.VERIFY_ENDPOINT + '/ai/chat', { method: 'POST', headers: headers, body: JSON.stringify({ messages: history }) });
+          var data = null; try { data = await res.json(); } catch (e) {}
+          if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'L’assistant est momentanément indisponible.');
+          bubble('assistant', data.answer); history.push({ role: 'assistant', content: data.answer });
+        } catch (err) { bubble('assistant', err && err.message ? err.message : 'L’assistant est momentanément indisponible.'); }
+        send.disabled = false; send.innerHTML = old;
+      });
+      if (clear) clear.addEventListener('click', function () { history = []; box.innerHTML = '<div class="small muted">Conversation effacée. Pose une nouvelle question.</div>'; input.focus(); });
+      var adminLoad = view.querySelector('#adminLoad');
+      if (adminLoad) adminLoad.addEventListener('click', async function () {
+        var out = view.querySelector('#adminUsers'); if (!out || !S.serverSession) return;
+        adminLoad.disabled = true; out.textContent = 'Chargement…';
+        try {
+          var res = await fetch(S.VERIFY_ENDPOINT + '/admin/users', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: '{}' });
+          var data = await res.json();
+          if (!res.ok || !data.ok) throw new Error((data && data.message) || 'Accès refusé.');
+          out.textContent = '';
+          (data.users || []).forEach(function (u) { var row = document.createElement('div'); row.style.cssText = 'padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07)'; row.textContent = (u.email || '') + ' · ' + (u.role || 'user') + (u.name ? ' · ' + u.name : ''); out.appendChild(row); });
+          if (!data.users || !data.users.length) out.textContent = 'Aucun compte serveur.';
+        } catch (err) { out.textContent = err && err.message ? err.message : 'Erreur admin.'; }
+        adminLoad.disabled = false;
+      });
+    }
   };
 })(window.SAVELY = window.SAVELY || {});
 
