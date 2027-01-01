@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.4.0';
+  S.APP_VERSION = '3.5.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -1161,6 +1161,7 @@
 
     function googleBlock() {
       return '<div class="google-slot" id="googleSlot" aria-label="Connexion avec Google"></div>' +
+        '<button type="button" class="btn btn-ghost btn-block" data-action="apple-signin" style="margin-top:8px" aria-label="Continuer avec Apple — configuration requise">' + S.icon('shield', 16) + ' Continuer avec Apple</button>' +
         '<div class="auth-divider">ou avec ton e-mail</div>';
     }
     function mountGoogle() {
@@ -5016,8 +5017,16 @@
       html += '<section class="panel" aria-label="Conversation avec l’assistant SAVELY"><div id="aiMessages" role="log" aria-live="polite" aria-label="Messages de l’assistant" style="display:flex;flex-direction:column;gap:10px;min-height:140px;margin-bottom:14px"><div class="small muted">Bonjour ! Je suis l’assistant d’aide SAVELY. Je ne vois pas tes données locales : décris simplement ta situation et je te réponds.</div></div>' +
         '<form id="aiForm" novalidate><div class="field"><label for="aiInput">Ton message</label><textarea id="aiInput" class="input" rows="3" maxlength="1500" placeholder="Ex. Comment repérer un abonnement que je n’utilise plus ?" style="min-height:86px;resize:vertical"></textarea></div><div class="action-row" style="margin-top:10px"><button type="submit" id="aiSend" class="btn btn-primary">' + S.icon('info', 16) + ' Envoyer</button><button type="button" id="aiClear" class="btn btn-ghost">Effacer</button></div></form>' +
         '<p class="tiny muted" style="margin-top:10px;line-height:1.55">Les réponses sont générées automatiquement et peuvent contenir des erreurs. Ne communique jamais de mot de passe, de numéro de carte bancaire ni de secret.</p></section>';
+      html += '<section class="panel" aria-label="Synchronisation des abonnements" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('repeat', 18) + ' Synchroniser mes abonnements</div></div>' +
+        '<p class="small muted" style="line-height:1.55;margin-bottom:10px">Avec ton accord, tes abonnements sont copiés dans ton compte serveur sécurisé (Cloudflare KV) pour être retrouvés sur tes autres appareils. Rien n’est synchronisé sans ton autorisation.</p>' +
+        '<div class="action-row"><button type="button" id="syncEnableBtn" class="btn btn-soft btn-sm">' + S.icon('lock', 15) + ' Activer la synchronisation</button><button type="button" id="syncNowBtn" class="btn btn-ghost btn-sm">' + S.icon('repeat', 15) + ' Synchroniser maintenant</button></div><div id="syncStatus" class="small muted" style="margin-top:9px"></div></section>';
+      html += '<section class="panel" aria-label="Factures par e-mail" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('file-text', 18) + ' Factures depuis mes e-mails</div></div>' +
+        '<p class="small muted" style="line-height:1.55;margin-bottom:10px">La lecture automatique de ta boîte mail est <strong>désactivée</strong> : SAVELY ne lit jamais tes e-mails sans ton accord. Colle le texte d’un e-mail de facture ou choisis un fichier <strong>.eml</strong> / <strong>.txt</strong> ; les factures détectées te sont proposées et rien n’est ajouté avant ta confirmation.</p>' +
+        '<div class="field"><label for="mailScanFile">Fichier e-mail <span class="opt">facultatif</span></label><input id="mailScanFile" class="input" type="file" accept=".eml,.txt,message/rfc822,text/plain"></div>' +
+        '<div class="field" style="margin-top:8px"><label for="mailScanText">Ou colle le texte de l’e-mail</label><textarea id="mailScanText" class="input" rows="3" placeholder="Objet : Votre facture ... Montant : 19,99 € ..." style="min-height:76px"></textarea></div>' +
+        '<div class="action-row" style="margin-top:9px"><button type="button" id="mailScanBtn" class="btn btn-primary btn-sm">' + S.icon('search', 15) + ' Analyser</button></div><div id="mailScanResults" class="small" style="margin-top:10px"></div></section>';
       if (acc && acc.role === 'admin') {
-        html += '<section class="panel" aria-label="Administration des comptes" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('shield', 18) + ' Administration des comptes serveur</div></div><button type="button" id="adminLoad" class="btn btn-soft btn-sm">Afficher les comptes</button><div id="adminUsers" class="small" style="margin-top:10px"></div></section>';
+        html += '<section class="panel" aria-label="Administration des comptes" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('shield', 18) + ' Administration des comptes serveur</div></div><div id="adminStats" class="small muted" style="margin-bottom:10px"></div><button type="button" id="adminLoad" class="btn btn-soft btn-sm">Afficher les comptes</button><div id="adminUsers" class="small" style="margin-top:10px"></div></section>';
       }
       return html;
     },
@@ -5049,14 +5058,54 @@
         send.disabled = false; send.innerHTML = old;
       });
       if (clear) clear.addEventListener('click', function () { history = []; box.innerHTML = '<div class="small muted">Conversation effacée. Pose une nouvelle question.</div>'; input.focus(); });
+      var syncEnableBtn = view.querySelector('#syncEnableBtn'), syncNowBtn = view.querySelector('#syncNowBtn'), syncStatus = view.querySelector('#syncStatus');
+      function refreshSyncUI() {
+        if (!syncEnableBtn || !syncStatus) return;
+        var on = S.serverSyncEnabled();
+        syncEnableBtn.textContent = on ? 'Désactiver la synchronisation' : 'Activer la synchronisation';
+        if (!S.serverSession) syncStatus.textContent = 'Connecte-toi avec Google pour activer la synchronisation serveur.';
+        else syncStatus.textContent = on ? 'Synchronisation activée pour ' + (S.serverSession.email || 'ton compte') + ' — tes modifications d’abonnements sont envoyées automatiquement.' : 'Synchronisation désactivée — aucune donnée d’abonnement n’est envoyée au serveur.';
+      }
+      refreshSyncUI();
+      if (syncEnableBtn) syncEnableBtn.addEventListener('click', async function () {
+        if (S.serverSyncEnabled()) { S.setServerSyncEnabled(false); refreshSyncUI(); S.toast('Synchronisation des abonnements désactivée.'); return; }
+        if (!S.serverSession) { S.toast('Connecte-toi avec Google pour activer la synchronisation.', 'error'); return; }
+        if (!window.confirm('Accepter la synchronisation de tes abonnements (nom, montant, fréquence, échéance, statut) avec ton compte serveur sécurisé ? Tu peux la désactiver à tout moment.')) return;
+        S.setServerSyncEnabled(true); refreshSyncUI();
+        try { await S.pushSubscriptionsToServer(); } catch (err) { S.toast(err.message || 'Synchronisation impossible.', 'error'); }
+      });
+      if (syncNowBtn) syncNowBtn.addEventListener('click', async function () {
+        if (!S.serverSession) { S.toast('Connecte-toi avec Google pour synchroniser.', 'error'); return; }
+        syncNowBtn.disabled = true;
+        try { await S.pullSubscriptionsFromServer().then(function (remote) { var added = S.mergeServerSubscriptions(remote); return S.pushSubscriptionsToServer(true).then(function (d) { return { added: added, count: d.count }; }); }).then(function (r) { refreshSyncUI(); S.toast(r.count + ' abonnement' + (r.count > 1 ? 's' : '') + ' synchronisé' + (r.count > 1 ? 's' : '') + (r.added ? ' · ' + r.added + ' récupéré' + (r.added > 1 ? 's' : '') : '') + '.'); if (S.refresh) S.refresh(); }); } catch (err) { S.toast(err.message || 'Synchronisation impossible.', 'error'); }
+        syncNowBtn.disabled = false;
+      });
+      var mailFile = view.querySelector('#mailScanFile'), mailText = view.querySelector('#mailScanText'), mailBtn = view.querySelector('#mailScanBtn'), mailOut = view.querySelector('#mailScanResults');
+      if (mailFile) mailFile.addEventListener('change', async function () { var f = mailFile.files && mailFile.files[0]; if (!f) return; if (f.size > 300000) { S.toast('Fichier trop volumineux (300 Ko max).', 'error'); return; } try { mailText.value = await f.text(); } catch (e) { S.toast('Lecture du fichier impossible.', 'error'); } });
+      if (mailBtn) mailBtn.addEventListener('click', function () {
+        if (!mailOut) return; var candidates = S.parseInvoiceEmail(mailText.value);
+        mailOut.textContent = '';
+        if (!candidates.length) { mailOut.textContent = 'Aucune facture détectée. Vérifie que l’e-mail contient un montant et le mot facture, reçu ou paiement.'; return; }
+        var note = document.createElement('div'); note.className = 'small muted'; note.style.marginBottom = '8px'; note.textContent = candidates.length + ' facture' + (candidates.length > 1 ? 's' : '') + ' détectée' + (candidates.length > 1 ? 's' : '') + ' — rien n’est ajouté sans ta confirmation.'; mailOut.appendChild(note);
+        candidates.forEach(function (c, i) {
+          var card = document.createElement('div'); card.style.cssText = 'padding:10px;border:1px solid rgba(255,255,255,.09);border-radius:14px;margin-bottom:8px';
+          var title = document.createElement('div'); title.style.fontWeight = '700'; title.textContent = c.name; card.appendChild(title);
+          var meta = document.createElement('div'); meta.className = 'small muted'; meta.style.margin = '4px 0 8px'; meta.textContent = c.store + ' · ' + c.amount.toFixed(2).replace('.', ',') + ' € · ' + c.date; card.appendChild(meta);
+          var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary btn-sm'; add.textContent = 'Ajouter cet achat'; add.addEventListener('click', function () { S.addInvoiceCandidate(c); add.disabled = true; add.textContent = 'Ajouté ✓'; S.toast('Achat ajouté depuis la facture — à vérifier dans Achats.'); if (S.refresh) S.refresh(); }); card.appendChild(add);
+          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.style.marginLeft = '6px'; skip.textContent = 'Ignorer'; skip.addEventListener('click', function () { card.remove(); }); card.appendChild(skip);
+          mailOut.appendChild(card);
+        });
+      });
       var adminLoad = view.querySelector('#adminLoad');
       if (adminLoad) adminLoad.addEventListener('click', async function () {
-        var out = view.querySelector('#adminUsers'); if (!out || !S.serverSession) return;
+        var out = view.querySelector('#adminUsers'), statsOut = view.querySelector('#adminStats'); if (!out || !S.serverSession) return;
         adminLoad.disabled = true; out.textContent = 'Chargement…';
         try {
-          var res = await fetch(S.VERIFY_ENDPOINT + '/admin/users', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: '{}' });
-          var data = await res.json();
-          if (!res.ok || !data.ok) throw new Error((data && data.message) || 'Accès refusé.');
+          var auth = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token };
+          var responses = await Promise.all([fetch(S.VERIFY_ENDPOINT + '/admin/users', { method: 'POST', headers: auth, body: '{}' }), fetch(S.VERIFY_ENDPOINT + '/admin/stats', { method: 'POST', headers: auth, body: '{}' })]);
+          var data = await responses[0].json(); var st = await responses[1].json();
+          if (!responses[0].ok || !data.ok) throw new Error((data && data.message) || 'Accès refusé.');
+          if (statsOut && st && st.ok && st.stats) statsOut.textContent = 'Comptes serveur : ' + st.stats.accounts + ' · Administrateurs : ' + st.stats.admins + ' · Comptes avec abonnements synchronisés : ' + st.stats.syncedAccounts;
           out.textContent = '';
           (data.users || []).forEach(function (u) { var row = document.createElement('div'); row.style.cssText = 'padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07)'; row.textContent = (u.email || '') + ' · ' + (u.role || 'user') + (u.name ? ' · ' + u.name : ''); out.appendChild(row); });
           if (!data.users || !data.users.length) out.textContent = 'Aucun compte serveur.';
@@ -5064,6 +5113,100 @@
         adminLoad.disabled = false;
       });
     }
+  };
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.5 — synchronisation sécurisée des abonnements et factures par e-mail */
+(function (S) {
+  'use strict';
+  var SYNC_KEY = 'savely:syncSubs:v1';
+  S.serverSyncEnabled = function () { try { return localStorage.getItem(SYNC_KEY) === '1'; } catch (e) { return false; } };
+  S.setServerSyncEnabled = function (on) { try { if (on) localStorage.setItem(SYNC_KEY, '1'); else localStorage.removeItem(SYNC_KEY); } catch (e) {} };
+  S.subscriptionSyncPayload = function () {
+    return (S.state.subscriptions || []).map(function (sub) {
+      return { id: sub.id, name: sub.name, amount: sub.amount, frequency: sub.frequency, category: sub.category, nextDate: sub.nextDate, status: sub.status, lastUsed: sub.lastUsed, note: sub.note || '' };
+    });
+  };
+  S.pushSubscriptionsToServer = async function (silent) {
+    if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi d’abord avec Google pour activer la synchronisation serveur.');
+    var res = await fetch(S.VERIFY_ENDPOINT + '/sync/subscriptions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'save', subscriptions: S.subscriptionSyncPayload() }) });
+    var data = null; try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'Synchronisation impossible.');
+    if (!silent) S.toast(data.count + ' abonnement' + (data.count > 1 ? 's' : '') + ' synchronisé' + (data.count > 1 ? 's' : '') + ' sur ton compte serveur.');
+    return data;
+  };
+  S.pullSubscriptionsFromServer = async function () {
+    if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi avec Google pour récupérer tes abonnements.');
+    var res = await fetch(S.VERIFY_ENDPOINT + '/sync/subscriptions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'load' }) });
+    var data = null; try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'Récupération impossible.');
+    return data.subscriptions || [];
+  };
+  S.mergeServerSubscriptions = function (remote) {
+    var existing = S.state.subscriptions || []; var changed = 0;
+    (remote || []).forEach(function (r) {
+      if (!r || !r.name) return;
+      var found = existing.some(function (x) { return (r.id && x.id === r.id) || (x.name.toLowerCase() === String(r.name).toLowerCase() && Number(x.amount) === Number(r.amount)); });
+      if (!found) { existing.push({ id: r.id || S.uid('sub'), name: String(r.name).slice(0, 80), amount: Math.max(0, Number(r.amount) || 0), frequency: r.frequency === 'yearly' ? 'yearly' : 'monthly', category: r.category || 'Autre', nextDate: /^\d{4}-\d{2}-\d{2}$/.test(r.nextDate || '') ? r.nextDate : '', status: r.status || 'active', lastUsed: r.lastUsed || '', note: r.note || 'Synchronisé depuis ton compte serveur', payments: [], createdAt: Date.now(), updatedAt: Date.now() }); changed += 1; }
+    });
+    if (changed) { S.state.subscriptions = existing; S.save(); }
+    return changed;
+  };
+  var syncTimer = null;
+  var originalSave = S.save;
+  S.save = function () {
+    var ok = originalSave.apply(S, arguments);
+    if (ok && S.serverSyncEnabled() && S.serverSession && S.serverSession.token) {
+      clearTimeout(syncTimer); syncTimer = setTimeout(function () { S.pushSubscriptionsToServer(true).catch(function () {}); }, 1200);
+    }
+    return ok;
+  };
+
+  S.parseInvoiceEmail = function (text) {
+    var raw = String(text || '').replace(/\r/g, '').trim(); if (!raw) return [];
+    var blocks = raw.split(/\n\s*\n+/).filter(function (b) { return b.trim(); });
+    if (blocks.length === 1) blocks = [raw];
+    var out = [];
+    blocks.forEach(function (block) {
+      var low = block.toLowerCase();
+      if (!/(facture|invoice|re[çc]u|paiement|payment|abonnement|subscription|renouvellement)/i.test(low)) return;
+      var amounts = block.match(/(?:total|montant|amount|ttc|pay[ée]|factur[ée])\D{0,18}(\d{1,5}[.,]\d{2})\s*(?:€|eur)?/i) || block.match(/(\d{1,5}[.,]\d{2})\s*(?:€|eur)/i);
+      if (!amounts) return;
+      var amount = S.normAmount(amounts[1].replace(',', '.'));
+      if (amount == null || !(amount > 0)) return;
+      var dm = block.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/);
+      var date = dm && Number(dm[1]) <= 31 && Number(dm[2]) <= 12 ? dm[3] + '-' + String(Number(dm[2])).padStart(2, '0') + '-' + String(Number(dm[1])).padStart(2, '0') : null;
+      if (!date) { var di = block.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/); if (di) date = di[0]; }
+      var sender = block.match(/^(?:De|From)\s*:\s*(.+)$/im);
+      var subject = block.match(/^(?:Objet|Subject)\s*:\s*(.+)$/im);
+      var first = block.split('\n')[0].trim().replace(/\s+/g, ' ').slice(0, 70);
+      var store = sender ? sender[1].replace(/<[^>]*>/g, '').trim().slice(0, 70) : first;
+      var name = subject ? subject[1].trim().slice(0, 80) : ('Facture ' + store).slice(0, 80);
+      out.push({ name: name || 'Facture e-mail', store: store || 'E-mail', amount: amount, date: date || S.todayISO(), note: 'Facture détectée depuis un e-mail — à vérifier avant validation' });
+    });
+    return out.slice(0, 8);
+  };
+  S.addInvoiceCandidate = function (candidate) {
+    if (!candidate || !candidate.name) return false;
+    S.state.purchases.unshift({ id: S.uid('pur'), name: String(candidate.name).slice(0, 80), store: String(candidate.store || '').slice(0, 70), amount: Math.max(0, Number(candidate.amount) || 0), date: S.parseISO(candidate.date) ? candidate.date : S.todayISO(), category: 'Autre', note: String(candidate.note || 'Facture e-mail — à vérifier').slice(0, 200), createdAt: Date.now(), updatedAt: Date.now() });
+    S.save(); return true;
+  };
+  var originalServerGoogleSync = S.serverGoogleSync;
+  S.serverGoogleSync = async function (credential) {
+    var r = await originalServerGoogleSync.call(S, credential);
+    try {
+      if (S.serverSession && localStorage.getItem('savely:syncAsked:v1') !== '1') {
+        localStorage.setItem('savely:syncAsked:v1', '1');
+        if (window.confirm('Ton compte Google est connecté. Veux-tu synchroniser tes abonnements (nom, montant, fréquence, échéance) avec ton compte serveur sécurisé ? Tu pourras désactiver cette synchronisation à tout moment.')) {
+          S.setServerSyncEnabled(true);
+          await S.pushSubscriptionsToServer();
+        }
+      }
+    } catch (e) {}
+    return r;
+  };
+  S.actions['apple-signin'] = function () {
+    S.toast('Connexion Apple indisponible : elle nécessite un compte Apple Developer (Service ID et clé privée Apple). Aucun faux bouton n’est activé.', 'error');
   };
 })(window.SAVELY = window.SAVELY || {});
 

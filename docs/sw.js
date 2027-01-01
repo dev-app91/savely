@@ -1,5 +1,5 @@
 /* SAVELY 2 — service worker : application hors ligne */
-const VERSION = 'savely-v3.4.0';
+const VERSION = 'savely-v3.5.0';
 const CORE = [
   './', './index.html', './abonnements.html', './achats.html', './documents.html', './garanties.html',
   './promotions.html', './notifications.html', './aide-ia.html', './parametres.html', './confidentialite.html', './404.html',
