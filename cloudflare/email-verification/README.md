@@ -60,3 +60,11 @@ Les tests couvrent l’envoi, le contenu EmailJS, Turnstile (jeton manquant, inv
 - Le Worker envoie automatiquement un rappel **avant chaque paiement** (fenêtre `reminderDays`, 7 jours par défaut) dès qu’une sauvegarde arrive, puis toutes les heures via le déclencheur planifié Cloudflare (8 h–21 h dans le fuseau de l’utilisateur). Les messages sont chiffrés en AES-128-GCM (RFC 8291) et signés VAPID ES256.
 - Variables publiques : `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `APP_URL`. Secret obligatoire : `VAPID_PRIVATE_KEY` (à créer avec `wrangler secret put VAPID_PRIVATE_KEY`, jamais dans le dépôt).
 - Déclencheur horaire à configurer dans Cloudflare : `0 * * * *`.
+
+## Administration sécurisée (SAVELY 4.7 / Worker 1.9)
+
+- Le panneau **Administration SAVELY** est intégré à la page Aide IA et n’est affiché qu’au compte dont le rôle admin est vérifié côté serveur.
+- POST /admin/overview renvoie en une seule requête les compteurs (comptes, actifs 30 jours, vérifiés, Google, synchronisés, abonnements suivis, appareils push, suspendus, nouveaux 7 jours), la liste des comptes avec leur activité (sans jamais exposer de mot de passe, de sel ni de hash), le journal des actions récentes et l’état du serveur.
+- POST /admin/set-status suspend ou réactive un compte utilisateur (le compte administrateur est protégé). La suspension révoque immédiatement les sessions en cours et bloque connexion, synchronisation, IA et notifications ; elle est inscrite dans le journal d’audit conservé 90 jours.
+- Les routes historiques POST /admin/stats et POST /admin/users restent compatibles.
+- Le panneau propose recherche, filtres, export CSV, actualisation, états vides et chargement accessibles, responsive jusqu’à 320 px.

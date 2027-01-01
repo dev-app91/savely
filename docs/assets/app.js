@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.6.0';
+  S.APP_VERSION = '4.7.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5053,7 +5053,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.6.0', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.7.0', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5068,7 +5068,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.6.0', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.7.0', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -5237,7 +5237,33 @@
         '<div class="field" style="margin-top:8px"><label for="mailScanText">Ou colle le texte de l’e-mail</label><textarea id="mailScanText" class="input" rows="3" placeholder="Objet : Votre facture ... Montant : 19,99 € ..." style="min-height:76px"></textarea></div>' +
         '<div class="action-row" style="margin-top:9px"><button type="button" id="mailScanBtn" class="btn btn-primary btn-sm">' + S.icon('search', 15) + ' Analyser le texte</button><button type="button" id="gmailConnectBtn" class="btn btn-soft btn-sm">' + S.icon('mail', 15) + ' Lire ma boîte Gmail</button></div><div id="gmStatus" class="small muted" style="margin-top:8px">Gmail : connexion avec ton autorisation Google (lecture seule). Apple/iCloud : Apple n’autorise pas un site à lire iCloud Mail ; sur iPhone, copie l’e-mail ou importe le fichier .eml ci-dessus.</div><div id="mailScanResults" class="small" style="margin-top:10px"></div></section>';
       if (acc && acc.role === 'admin') {
-        html += '<section class="panel" id="adminSection" aria-label="Administration des comptes" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('shield', 18) + ' Administration des comptes serveur</div></div><div id="adminStats" class="small muted" style="margin-bottom:10px"></div><button type="button" id="adminLoad" class="btn btn-soft btn-sm">Afficher les comptes</button><div id="adminUsers" class="small" style="margin-top:10px"></div></section>';
+        html += '<section class="panel admin-panel" id="adminSection" aria-label="Administration SAVELY" style="margin-top:14px">' +
+          '<div class="admin-head">' +
+            '<div><div class="admin-eyebrow">' + S.icon('shield', 14) + ' Espace administrateur</div><div class="panel-title" style="font-size:19px;margin-top:4px">Administration SAVELY</div><p class="small muted" style="margin-top:5px;line-height:1.5">Vue en temps réel des comptes, de la synchronisation et des rappels. Accès réservé à l’administrateur.</p></div>' +
+            '<span id="adminServerBadge" class="badge badge-gray">Connexion…</span>' +
+          '</div>' +
+          '<div id="adminStats" class="admin-kpis" aria-live="polite">' +
+            '<div class="admin-kpi"><span class="admin-kpi-ico ico-emerald">' + S.icon('user', 18) + '</span><div><span class="admin-kpi-label">Comptes</span><strong class="admin-kpi-value">—</strong></div></div>' +
+            '<div class="admin-kpi"><span class="admin-kpi-ico ico-blue">' + S.icon('trend', 18) + '</span><div><span class="admin-kpi-label">Actifs 30 j</span><strong class="admin-kpi-value">—</strong></div></div>' +
+            '<div class="admin-kpi"><span class="admin-kpi-ico ico-violet">' + S.icon('cloud', 18) + '</span><div><span class="admin-kpi-label">Synchronisés</span><strong class="admin-kpi-value">—</strong></div></div>' +
+            '<div class="admin-kpi"><span class="admin-kpi-ico ico-amber">' + S.icon('repeat', 18) + '</span><div><span class="admin-kpi-label">Abonnements suivis</span><strong class="admin-kpi-value">—</strong></div></div>' +
+          '</div>' +
+          '<div id="adminHealthLine" class="admin-healthline small muted" style="margin-top:10px">Chargement de l’état du serveur…</div>' +
+          '<div class="admin-toolbar">' +
+            '<div class="admin-search">' + S.icon('search', 16) + '<input id="adminSearch" type="search" class="input" placeholder="Rechercher un nom ou un e-mail" aria-label="Rechercher un compte" autocomplete="off"></div>' +
+            '<div class="admin-actions"><button type="button" id="adminRefresh" class="btn btn-soft btn-sm">' + S.icon('repeat', 15) + ' Actualiser</button><button type="button" id="adminExport" class="btn btn-ghost btn-sm">' + S.icon('download', 15) + ' CSV</button></div>' +
+          '</div>' +
+          '<div id="adminFilters" class="admin-chips" role="group" aria-label="Filtrer les comptes">' +
+            '<button type="button" class="admin-chip active" data-admin-filter="all" aria-pressed="true">Tous <span id="adminCountAll">0</span></button>' +
+            '<button type="button" class="admin-chip" data-admin-filter="active" aria-pressed="false">Actifs</button>' +
+            '<button type="button" class="admin-chip" data-admin-filter="synced" aria-pressed="false">Synchronisés</button>' +
+            '<button type="button" class="admin-chip" data-admin-filter="google" aria-pressed="false">Google</button>' +
+            '<button type="button" class="admin-chip" data-admin-filter="disabled" aria-pressed="false">Suspendus</button>' +
+          '</div>' +
+          '<div id="adminAlert" class="admin-alert" role="status" aria-live="polite" hidden></div>' +
+          '<div id="adminUsers" class="admin-users" style="margin-top:10px"><div class="admin-skel"></div><div class="admin-skel"></div><div class="admin-skel"></div></div>' +
+          '<div class="admin-audit-wrap"><div class="admin-subhead">' + S.icon('clock', 15) + ' Activité récente</div><div id="adminAudit" class="small muted">Chargement…</div></div>' +
+        '</section>';
       }
       return html;
     },
@@ -5395,6 +5421,7 @@
         } catch (err) { out.textContent = err && err.message ? err.message : 'Erreur admin.'; }
         adminLoad.disabled = false;
       });
+      if (S.adminMount) { try { S.adminMount(view); } catch (eAdmin) {} }
     }
   };
 })(window.SAVELY = window.SAVELY || {});
@@ -6221,7 +6248,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.6.0';
+  S.APP_VERSION = '4.7.0';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -6370,4 +6397,244 @@
       try { navigator.serviceWorker.addEventListener('message', function (ev) { if (ev.data && ev.data.type === 'savely-push-resubscribe') setTimeout(function () { lastRegisterTry = 0; S.registerPushIfEnabled(); }, 200); }); } catch (e) {}
     }
   }
+})(window.SAVELY = window.SAVELY || {});
+
+
+/* SAVELY 4.7.0 — panneau d’administration professionnel */
+(function (S) {
+  'use strict';
+  var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };
+
+  function fmtDateTime(ts) {
+    if (!ts) return '—';
+    try { return new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ts)); } catch (e) { return '—'; }
+  }
+  function fmtDate(ts) {
+    if (!ts) return '—';
+    try { return new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(ts)); } catch (e) { return '—'; }
+  }
+  function initialOf(u) {
+    var v = String(u && (u.name || u.email) || '?').trim();
+    return (v.charAt(0) || '?').toUpperCase();
+  }
+  function adminHeaders() {
+    return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (S.serverSession && S.serverSession.token ? S.serverSession.token : '') };
+  }
+  async function postAdmin(path, body) {
+    var ctrl = null, timer = null;
+    try { ctrl = new AbortController(); timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 12000); } catch (eNoAbort) {}
+    try {
+      var res = await fetch(S.VERIFY_ENDPOINT + path, { method: 'POST', headers: adminHeaders(), body: JSON.stringify(body || {}), signal: ctrl ? ctrl.signal : undefined });
+      var data = null;
+      try { data = await res.json(); } catch (eJson) {}
+      if (!res.ok || !data || data.ok === false) {
+        if (res.status === 401 || res.status === 403) throw new Error('Accès administrateur refusé. Reconnecte-toi avec le compte administrateur.');
+        throw new Error((data && data.message) || 'Le serveur n’a pas répondu correctement.');
+      }
+      return data;
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw new Error('Le serveur met trop de temps à répondre.');
+      throw err;
+    } finally { if (timer) clearTimeout(timer); }
+  }
+
+  function filteredUsers() {
+    var q = S.norm(state.query || '');
+    return state.users.filter(function (u) {
+      if (q && S.norm((u.name || '') + ' ' + (u.email || '')).indexOf(q) < 0) return false;
+      if (state.filter === 'active') return !u.disabled;
+      if (state.filter === 'disabled') return !!u.disabled;
+      if (state.filter === 'synced') return (u.stateUpdatedAt || 0) > 0;
+      if (state.filter === 'google') return u.provider === 'google';
+      return true;
+    });
+  }
+
+  function renderUsers() {
+    var out = document.getElementById('adminUsers');
+    if (!out) return;
+    if (!state.loaded) {
+      if (state.error) out.innerHTML = '';
+      return;
+    }
+    var list = filteredUsers();
+    if (!list.length) {
+      out.innerHTML = '<div class="admin-empty"><div class="admin-empty-ico">' + S.icon('search', 22) + '</div><strong>' + (state.users.length ? 'Aucun compte ne correspond' : 'Aucun compte serveur') + '</strong><span>' + (state.users.length ? 'Essaie un autre nom, un autre e-mail ou retire le filtre.' : 'Les nouveaux comptes apparaîtront ici automatiquement.') + '</span></div>';
+      return;
+    }
+    var self = S.serverSession && S.serverSession.account ? String(S.serverSession.account.email || '').toLowerCase() : '';
+    out.innerHTML = list.map(function (u) {
+      var email = String(u.email || '');
+      var isSelf = email.toLowerCase() === self;
+      var canToggle = u.role !== 'admin' && !isSelf;
+      var badges = '<span class="badge badge-gray">' + (u.provider === 'google' ? 'Google' : 'Mot de passe') + '</span>' +
+        (u.emailVerified ? '<span class="badge badge-green">Vérifié</span>' : '<span class="badge badge-amber">Non vérifié</span>') +
+        ((u.subscriptionCount || 0) > 0 ? '<span class="badge badge-violet">' + Number(u.subscriptionCount) + ' abonnement' + (Number(u.subscriptionCount) > 1 ? 's' : '') + '</span>' : '') +
+        ((u.pushDevices || 0) > 0 ? '<span class="badge badge-blue">' + Number(u.pushDevices) + ' appareil' + (Number(u.pushDevices) > 1 ? 's' : '') + ' push</span>' : '');
+      var meta = '<span><b>Créé</b> ' + S.esc(fmtDate(u.createdAt)) + '</span><span><b>Dernière connexion</b> ' + S.esc(fmtDateTime(u.lastLoginAt)) + '</span>' +
+        ((u.stateUpdatedAt || 0) > 0 ? '<span><b>Synchro</b> ' + S.esc(fmtDateTime(u.stateUpdatedAt)) + '</span>' : '');
+      var toggle = canToggle ? '<button type="button" class="btn btn-sm admin-toggle ' + (u.disabled ? 'btn-soft' : 'btn-danger') + '" data-admin-toggle="' + S.esc(email) + '" data-admin-disabled="' + (u.disabled ? '1' : '0') + '">' + S.esc(u.disabled ? 'Réactiver' : 'Suspendre') + '</button>' : '';
+      return '<article class="admin-user' + (u.disabled ? ' is-disabled' : '') + '">' +
+        '<div class="admin-avatar" aria-hidden="true">' + S.esc(initialOf(u)) + '</div>' +
+        '<div class="admin-user-main">' +
+          '<div class="admin-user-top"><strong class="admin-user-name">' + S.esc(u.name || 'Sans nom') + '</strong>' +
+            (isSelf ? '<span class="badge badge-blue">Vous</span>' : '') +
+            (u.role === 'admin' ? '<span class="badge badge-green">Admin</span>' : '') +
+            (u.disabled ? '<span class="badge badge-red">Suspendu</span>' : '') +
+          '</div>' +
+          '<div class="admin-user-email">' + S.esc(email) + '</div>' +
+          '<div class="admin-badges">' + badges + '</div>' +
+          '<div class="admin-meta">' + meta + '</div>' +
+        '</div>' + toggle +
+      '</article>';
+    }).join('');
+  }
+
+  function renderAudit() {
+    var el = document.getElementById('adminAudit');
+    if (!el) return;
+    if (!state.loaded) { el.textContent = 'Chargement…'; return; }
+    if (!state.audit.length) { el.innerHTML = '<div class="admin-empty-audit">Aucune action administrative récente.</div>'; return; }
+    el.innerHTML = state.audit.map(function (a) {
+      var label = a.action === 'disable' ? 'Compte suspendu' : a.action === 'enable' ? 'Compte réactivé' : String(a.action || 'Action');
+      return '<div class="admin-audit-row"><span class="admin-audit-dot" aria-hidden="true"></span><div><strong>' + S.esc(label) + '</strong> · ' + S.esc(a.target || '') + '<div class="tiny muted">' + S.esc(fmtDateTime(a.at)) + ' · par ' + S.esc(a.by || '') + '</div></div></div>';
+    }).join('');
+  }
+
+  S.adminRender = function () {
+    var sec = document.getElementById('adminSection');
+    if (!sec) return;
+    var st = state.stats || {};
+    var values = [st.accounts, st.activeLast30Days, st.syncedAccounts, st.totalSubscriptions];
+    var kpis = sec.querySelectorAll('.admin-kpi-value');
+    for (var i = 0; i < kpis.length; i++) {
+      kpis[i].textContent = state.loaded ? Number(values[i] || 0).toLocaleString('fr-FR') : '—';
+    }
+    var badge = document.getElementById('adminServerBadge');
+    if (badge) {
+      if (state.error) { badge.className = 'badge badge-red'; badge.textContent = 'Hors ligne'; }
+      else if (state.server) { badge.className = 'badge badge-green'; badge.textContent = 'Serveur v' + (state.server.version || '—') + ' · ' + Number(state.latencyMs) + ' ms'; }
+      else { badge.className = 'badge badge-gray'; badge.textContent = 'Connexion…'; }
+    }
+    var health = document.getElementById('adminHealthLine');
+    if (health) {
+      if (!state.loaded) health.textContent = state.error ? 'État du serveur indisponible.' : 'Chargement de l’état du serveur…';
+      else health.textContent = 'Vérifiés : ' + Number(st.verifiedAccounts || 0) + ' · Google : ' + Number(st.googleAccounts || 0) + ' · Push : ' + Number(st.pushAccounts || 0) + ' comptes / ' + Number(st.pushDevices || 0) + ' appareils · Suspendus : ' + Number(st.disabledAccounts || 0) + ' · Nouveaux 7 j : ' + Number(st.newLast7Days || 0) + ' · Actualisé à ' + fmtDateTime(state.updatedAt);
+    }
+    var countAll = document.getElementById('adminCountAll');
+    if (countAll) countAll.textContent = String(state.loaded ? state.users.length : 0);
+    var chips = sec.querySelectorAll('[data-admin-filter]');
+    for (var k = 0; k < chips.length; k++) {
+      var active = chips[k].getAttribute('data-admin-filter') === state.filter;
+      chips[k].classList.toggle('active', active);
+      chips[k].setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    var alert = document.getElementById('adminAlert');
+    if (alert) {
+      var msg = state.actionError || state.error;
+      if (msg) { alert.hidden = false; alert.textContent = msg; } else { alert.hidden = true; alert.textContent = ''; }
+    }
+    renderUsers();
+    renderAudit();
+  };
+
+  S.adminLoad = async function () {
+    if (state.loading) return;
+    state.loading = true; state.actionError = '';
+    var sec = document.getElementById('adminSection');
+    if (sec) sec.setAttribute('aria-busy', 'true');
+    var refresh = document.getElementById('adminRefresh');
+    if (refresh) refresh.disabled = true;
+    var started = Date.now();
+    try {
+      var data = await postAdmin('/admin/overview', {});
+      state.users = Array.isArray(data.users) ? data.users : [];
+      state.stats = data.stats || {};
+      state.audit = Array.isArray(data.recentAudit) ? data.recentAudit : [];
+      state.server = data.server || null;
+      state.latencyMs = Date.now() - started;
+      state.updatedAt = Date.now();
+      state.loaded = true; state.error = '';
+    } catch (err) {
+      state.error = err && err.message ? err.message : 'Erreur admin.';
+    } finally {
+      state.loading = false;
+      if (sec) sec.removeAttribute('aria-busy');
+      if (refresh) refresh.disabled = false;
+    }
+    S.adminRender();
+  };
+
+  function csvCell(v) {
+    var s = String(v == null ? '' : v);
+    if (/^[=+\-@]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  S.adminExport = function () {
+    if (!state.loaded || !state.users.length) { S.toast('Aucun compte à exporter.', 'error'); return; }
+    var rows = [['Nom', 'E-mail', 'Rôle', 'Fournisseur', 'Vérifié', 'Statut', 'Abonnements', 'Appareils push', 'Créé le', 'Dernière connexion']];
+    state.users.forEach(function (u) {
+      rows.push([u.name || '', u.email || '', u.role || 'user', u.provider === 'google' ? 'Google' : 'Mot de passe', u.emailVerified ? 'Oui' : 'Non', u.disabled ? 'Suspendu' : 'Actif', u.subscriptionCount || 0, u.pushDevices || 0, fmtDateTime(u.createdAt), fmtDateTime(u.lastLoginAt)]);
+    });
+    var csv = '\ufeff' + rows.map(function (r) { return r.map(csvCell).join(';'); }).join('\r\n');
+    var url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    var a = document.createElement('a');
+    a.href = url; a.download = 'savely-comptes-' + S.todayISO() + '.csv'; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 1500);
+    S.toast('Export CSV prêt (' + state.users.length + ' comptes).');
+  };
+
+  S.adminMount = function (view) {
+    var sec = (view && view.querySelector ? view.querySelector('#adminSection') : null) || document.getElementById('adminSection');
+    if (!sec || sec.dataset.adminBound === '1') return;
+    sec.dataset.adminBound = '1';
+    var search = sec.querySelector('#adminSearch');
+    if (search) search.addEventListener('input', function () { state.query = search.value || ''; S.adminRender(); });
+    var refresh = sec.querySelector('#adminRefresh');
+    if (refresh) refresh.addEventListener('click', function () { S.adminLoad(); });
+    var exp = sec.querySelector('#adminExport');
+    if (exp) exp.addEventListener('click', function () { S.adminExport(); });
+    var chips = sec.querySelectorAll('[data-admin-filter]');
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].addEventListener('click', function () {
+        state.filter = this.getAttribute('data-admin-filter') || 'all';
+        S.adminRender();
+      });
+    }
+    sec.addEventListener('click', async function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('[data-admin-toggle]') : null;
+      if (!btn) return;
+      var email = btn.getAttribute('data-admin-toggle') || '';
+      var currentlyDisabled = btn.getAttribute('data-admin-disabled') === '1';
+      var disable = !currentlyDisabled;
+      if (disable) {
+        var ok = await S.confirm({ title: 'Suspendre ce compte ?', text: 'Le compte <strong>' + S.esc(email) + '</strong> ne pourra plus se connecter et ses sessions en cours seront révoquées. Tu pourras le réactiver à tout moment.', danger: true, confirmLabel: 'Suspendre' });
+        if (!ok) return;
+      }
+      btn.disabled = true;
+      state.actionError = '';
+      try {
+        await postAdmin('/admin/set-status', { email: email, disabled: disable });
+        S.toast(disable ? 'Compte suspendu.' : 'Compte réactivé.');
+        await S.adminLoad();
+      } catch (err) {
+        state.actionError = err && err.message ? err.message : 'Action impossible.';
+        S.adminRender();
+      } finally { btn.disabled = false; }
+    });
+    if (!state.loaded && !state.loading) S.adminLoad();
+    if (location.hash === '#adminSection') {
+      setTimeout(function () { try { sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { try { sec.scrollIntoView(); } catch (e2) {} } }, 80);
+    }
+  };
+  var origRenderAdmin = S.renderCurrent;
+  if (typeof origRenderAdmin === 'function') {
+    S.renderCurrent = function () {
+      var r = origRenderAdmin.apply(S, arguments);
+      try { setTimeout(function () { S.adminMount(document.getElementById('view')); }, 40); } catch (e) {}
+      return r;
+    };
+  }
+  try { setTimeout(function () { S.adminMount(document.getElementById('view')); }, 0); } catch (e) {}
 })(window.SAVELY = window.SAVELY || {});

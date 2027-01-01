@@ -452,13 +452,13 @@ async function putAccount(env, acc) {
 }
 
 function publicAccount(acc) {
-  return { email: acc.email, name: acc.name || '', role: acc.role || 'user', provider: acc.provider || 'password', emailVerified: !!acc.emailVerified, createdAt: acc.createdAt || 0 };
+  return { email: acc.email, name: acc.name || '', role: acc.role || 'user', provider: acc.provider || 'password', emailVerified: !!acc.emailVerified, disabled: !!acc.disabled, createdAt: acc.createdAt || 0, lastLoginAt: acc.lastLoginAt || 0, updatedAt: acc.updatedAt || 0 };
 }
 
-async function createSession(env, email, role) {
+async function createSession(env, email, role, epoch) {
   const token = randomHex(32);
   const ttl = role === 'admin' ? 7 * 86400 : 14 * 86400;
-  await kvPutJson(env.OTP_KV, 'sess:' + await sha256Hex(token), { email: normEmail(email), role: role || 'user', exp: Date.now() + ttl * 1000 }, ttl);
+  await kvPutJson(env.OTP_KV, 'sess:' + await sha256Hex(token), { email: normEmail(email), role: role || 'user', exp: Date.now() + ttl * 1000, epoch: Number(epoch) || 0 }, ttl);
   return token;
 }
 
@@ -468,6 +468,11 @@ async function sessionFromRequest(env, request) {
   if (!m) return null;
   const rec = await kvGetJson(env.OTP_KV, 'sess:' + await sha256Hex(m[1]));
   if (!rec || !rec.email || !rec.exp || rec.exp < Date.now()) return null;
+  const acc = await getAccount(env, rec.email);
+  if (acc) {
+    if (acc.disabled) return null;
+    if (Number(rec.epoch || 0) !== Number(acc.sessionEpoch || 0)) return null;
+  }
   return rec;
 }
 
@@ -812,7 +817,7 @@ export default {
     }
 
     if (url.pathname === '/health' && request.method === 'GET') {
-      return jsonResponse({ ok: true, service: 'savely-email-verification', version: '1.8.0' }, 200, headers);
+      return jsonResponse({ ok: true, service: 'savely-email-verification', version: '1.9.0' }, 200, headers);
     }
 
     if (!origin || !cors.allowed) {
@@ -861,7 +866,7 @@ export default {
       const hash = await pbkdf2Hex(password, salt, 180000);
       const acc = { email: email, name: nameCheck.name, role: accountRole(env, email), provider: 'password', salt: salt, hash: hash, iterations: 180000, emailVerified: true, createdAt: now, lastLoginAt: now };
       await putAccount(env, acc);
-      const token = await createSession(env, email, acc.role);
+      const token = await createSession(env, email, acc.role, acc.sessionEpoch || 0);
       return jsonResponse({ ok: true, token: token, account: publicAccount(acc) }, 201, headers);
     }
 
@@ -878,12 +883,13 @@ export default {
       if (block) return fail('rate_limited', 'Trop de tentatives. Réessaie dans quelques minutes.', 429, headers, { retryAfter: block });
       const hash = await pbkdf2Hex(password, acc.salt, acc.iterations || 100000);
       if (!timingSafeEqual(hash, acc.hash || '')) { await bumpRate(env.OTP_KV, attemptKey, 600); return fail('invalid_credentials', 'Adresse e-mail ou mot de passe incorrect.', 401, headers); }
+      if (acc.disabled) return fail('account_disabled', 'Ce compte est suspendu. Contacte l’administrateur.', 403, headers);
       if ((acc.iterations || 100000) < 180000) {
         try { acc.hash = await pbkdf2Hex(password, acc.salt, 180000); acc.iterations = 180000; acc.rehashedAt = Date.now(); } catch (eRehash) {}
       }
       acc.lastLoginAt = Date.now();
       await putAccount(env, acc);
-      const token = await createSession(env, email, acc.role);
+      const token = await createSession(env, email, acc.role, acc.sessionEpoch || 0);
       return jsonResponse({ ok: true, token: token, account: publicAccount(acc) }, 200, headers);
     }
 
@@ -894,6 +900,7 @@ export default {
       try { profile = await verifyGoogleCredential(env, body.credential); } catch (e) { return fail('google_token_invalid', e && e.message ? e.message : 'Connexion Google invalide.', 401, headers); }
       let acc = await getAccount(env, profile.email);
       const now = Date.now();
+      if (acc && acc.disabled) return fail('account_disabled', 'Ce compte est suspendu. Contacte l’administrateur.', 403, headers);
       if (!acc) {
         acc = { email: profile.email, name: profile.name || profile.email.split('@')[0], role: accountRole(env, profile.email), provider: 'google', googleSub: profile.sub, picture: profile.picture || '', emailVerified: true, createdAt: now, lastLoginAt: now };
       } else {
@@ -902,7 +909,7 @@ export default {
         acc.role = accountRole(env, acc.email);
       }
       await putAccount(env, acc);
-      const token = await createSession(env, acc.email, acc.role);
+      const token = await createSession(env, acc.email, acc.role, acc.sessionEpoch || 0);
       return jsonResponse({ ok: true, token: token, account: publicAccount(acc) }, 200, headers);
     }
 
@@ -1038,40 +1045,90 @@ export default {
       return fail('invalid_action', 'Action de synchronisation inconnue.', 400, headers);
     }
 
-    if (url.pathname === '/admin/stats') {
-      const sess = await adminSessionFromRequest(env, request);
-      if (!sess) return fail('forbidden', 'Accès administrateur requis.', 403, headers);
-      let accounts = 0, admins = 0, syncedAccounts = 0;
-      let cursor;
-      for (let page = 0; page < 5; page++) {
-        const listed = await env.OTP_KV.list({ prefix: 'acct:', cursor: cursor });
-        const keys = (listed && listed.keys) || [];
-        for (let i = 0; i < keys.length; i++) { const a = await kvGetJson(env.OTP_KV, keys[i].name); if (a) { accounts += 1; if (a.role === 'admin') admins += 1; } }
-        if (!listed || listed.list_complete || !listed.cursor) break; cursor = listed.cursor;
-      }
-      cursor = undefined;
-      for (let page = 0; page < 5; page++) {
-        const listed = await env.OTP_KV.list({ prefix: 'subs:', cursor: cursor });
-        if (listed && listed.keys) syncedAccounts += listed.keys.length;
-        if (!listed || listed.list_complete || !listed.cursor) break; cursor = listed.cursor;
-      }
-      return jsonResponse({ ok: true, stats: { accounts: accounts, admins: admins, syncedAccounts: syncedAccounts } }, 200, headers);
-    }
-
-    if (url.pathname === '/admin/users') {
+    if (url.pathname === '/admin/stats' || url.pathname === '/admin/users' || url.pathname === '/admin/overview') {
       const sess = await adminSessionFromRequest(env, request);
       if (!sess) return fail('forbidden', 'Accès administrateur requis.', 403, headers);
       const users = [];
       let cursor;
-      for (let page = 0; page < 5; page++) {
+      for (let page = 0; page < 10; page++) {
         const listed = await env.OTP_KV.list({ prefix: 'acct:', cursor: cursor });
         const keys = (listed && listed.keys) || [];
-        for (let i = 0; i < keys.length; i++) { const a = await kvGetJson(env.OTP_KV, keys[i].name); if (a) users.push(publicAccount(a)); }
+        for (let i = 0; i < keys.length; i++) {
+          const a = await kvGetJson(env.OTP_KV, keys[i].name);
+          if (!a) continue;
+          const email = normEmail(a.email || '');
+          if (!email) continue;
+          const owner = await sha256Hex(email);
+          const loaded = await Promise.all([
+            kvGetJson(env.OTP_KV, 'state:' + owner),
+            kvGetJson(env.OTP_KV, 'subs:' + owner),
+            kvGetJson(env.OTP_KV, 'push:acct:' + owner)
+          ]);
+          const stateRec = loaded[0], subsRec = loaded[1], pushRec = loaded[2];
+          let count = 0;
+          if (stateRec && stateRec.state && Array.isArray(stateRec.state.subscriptions)) count = stateRec.state.subscriptions.length;
+          else if (subsRec && Array.isArray(subsRec.subscriptions)) count = subsRec.subscriptions.length;
+          users.push(Object.assign(publicAccount(a), {
+            subscriptionCount: count,
+            stateUpdatedAt: Number(stateRec && stateRec.updatedAt) || 0,
+            pushDevices: (pushRec && Array.isArray(pushRec.subs)) ? pushRec.subs.length : 0
+          }));
+        }
         if (!listed || listed.list_complete || !listed.cursor) break;
         cursor = listed.cursor;
       }
-      users.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
-      return jsonResponse({ ok: true, users: users, count: users.length }, 200, headers);
+      users.sort(function (a, b) { return (b.lastLoginAt || b.createdAt || 0) - (a.lastLoginAt || a.createdAt || 0); });
+      const now = Date.now();
+      const stats = {
+        accounts: users.length,
+        admins: users.filter(function (u) { return u.role === 'admin'; }).length,
+        disabledAccounts: users.filter(function (u) { return u.disabled; }).length,
+        verifiedAccounts: users.filter(function (u) { return u.emailVerified; }).length,
+        googleAccounts: users.filter(function (u) { return u.provider === 'google'; }).length,
+        passwordAccounts: users.filter(function (u) { return u.provider !== 'google'; }).length,
+        syncedAccounts: users.filter(function (u) { return u.stateUpdatedAt > 0; }).length,
+        accountsWithSubscriptions: users.filter(function (u) { return u.subscriptionCount > 0; }).length,
+        totalSubscriptions: users.reduce(function (n, u) { return n + u.subscriptionCount; }, 0),
+        pushAccounts: users.filter(function (u) { return u.pushDevices > 0; }).length,
+        pushDevices: users.reduce(function (n, u) { return n + u.pushDevices; }, 0),
+        newLast7Days: users.filter(function (u) { return (u.createdAt || 0) > now - 7 * 86400000; }).length,
+        activeLast30Days: users.filter(function (u) { return (u.lastLoginAt || 0) > now - 30 * 86400000; }).length
+      };
+      if (url.pathname === '/admin/stats') return jsonResponse({ ok: true, stats: stats }, 200, headers);
+      if (url.pathname === '/admin/users') return jsonResponse({ ok: true, users: users, count: users.length }, 200, headers);
+      const audit = [];
+      try {
+        const al = await env.OTP_KV.list({ prefix: 'audit:', cursor: undefined });
+        const ak = ((al && al.keys) || []).slice(-30).reverse();
+        for (let i = 0; i < ak.length; i++) { const rec = await kvGetJson(env.OTP_KV, ak[i].name); if (rec) audit.push(rec); }
+        audit.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+      } catch (eAudit) {}
+      return jsonResponse({ ok: true, stats: stats, users: users, count: users.length, recentAudit: audit.slice(0, 20), server: { version: '1.9.0', time: now, pushConfigured: !!(env.VAPID_PRIVATE_KEY && env.VAPID_PUBLIC_KEY), aiConfigured: !!(env.AI && typeof env.AI.run === 'function') } }, 200, headers);
+    }
+
+    if (url.pathname === '/admin/set-status') {
+      const sess = await adminSessionFromRequest(env, request);
+      if (!sess) return fail('forbidden', 'Accès administrateur requis.', 403, headers);
+      const body = await readJsonBody(request);
+      if (!body) return fail('invalid_json', 'Requête invalide.', 400, headers);
+      const email = normEmail(body.email);
+      if (!validEmail(email)) return fail('invalid_email', 'Adresse e-mail invalide.', 400, headers);
+      if (email === adminEmail(env)) return fail('protected_account', 'Le compte administrateur ne peut pas être suspendu.', 400, headers);
+      const acc = await getAccount(env, email);
+      if (!acc) return fail('account_not_found', 'Compte introuvable.', 404, headers);
+      const disabled = !!body.disabled;
+      acc.disabled = disabled;
+      acc.statusUpdatedAt = Date.now();
+      if (disabled) acc.sessionEpoch = (Number(acc.sessionEpoch) || 0) + 1;
+      await putAccount(env, acc);
+      try {
+        const owner = await sha256Hex(email);
+        if (disabled) await removePushIndex(env, owner);
+        else { const pr = await kvGetJson(env.OTP_KV, 'push:acct:' + owner); if (pr && Array.isArray(pr.subs) && pr.subs.length) await addPushIndex(env, owner); }
+      } catch (ePush) {}
+      const entry = { at: Date.now(), by: sess.email, action: disabled ? 'disable' : 'enable', target: email };
+      try { await kvPutJson(env.OTP_KV, 'audit:' + entry.at + ':' + randomHex(4), entry, 90 * 86400); } catch (eA) {}
+      return jsonResponse({ ok: true, account: publicAccount(acc) }, 200, headers);
     }
 
     /* ---------- Assistant IA sécurisé : Workers AI, aucune clé dans le navigateur ---------- */
