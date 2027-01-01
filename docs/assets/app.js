@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.8.5';
+  S.APP_VERSION = '4.8.6';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5368,7 +5368,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.5', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.6', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5383,7 +5383,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.5', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.6', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -5662,7 +5662,7 @@
           return;
         }
         var note = document.createElement('div'); note.className = 'small muted'; note.style.marginBottom = '8px';
-        note.textContent = mailCandidates.length + ' facture' + (mailCandidates.length > 1 ? 's' : '') + ' détectée' + (mailCandidates.length > 1 ? 's' : '') + ' · nom, commerçant, montant, date et catégorie sont préremplis. Rien n’est ajouté sans ta confirmation.';
+        note.textContent = mailCandidates.length + ' facture' + (mailCandidates.length > 1 ? 's' : '') + ' détectée' + (mailCandidates.length > 1 ? 's' : '') + ' · nom, commerçant, montant, date et catégorie sont préremplis. Les factures marquées « Abonnement probable » peuvent aussi créer un abonnement. Rien n’est ajouté sans ta confirmation.';
         mailOut.appendChild(note);
         var bulk = null;
         function updateBulk() {
@@ -5707,11 +5707,26 @@
           if (c.isSubscription) { var subBadge = document.createElement('span'); subBadge.className = 'badge badge-blue'; subBadge.textContent = 'Abonnement probable'; badges.appendChild(subBadge); }
           var dupBadge = document.createElement('span'); dupBadge.className = 'badge badge-gray'; dupBadge.textContent = 'Déjà enregistré'; dupBadge.hidden = mailAddable(c); badges.appendChild(dupBadge);
           card.appendChild(badges);
+          var actions = document.createElement('div'); actions.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center';
           var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary btn-sm'; add.textContent = mailAddable(c) ? 'Oui, ajouter' : 'Déjà enregistré ✓'; add.disabled = !mailAddable(c);
           var entry = { c: c, card: card, addBtn: add, dupBadge: dupBadge, added: false, skipped: false };
           add.addEventListener('click', function () { addEntry(entry); });
-          card.appendChild(add);
-          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.style.marginLeft = '6px'; skip.textContent = 'Non'; skip.addEventListener('click', function () { entry.skipped = true; card.remove(); updateBulk(); }); card.appendChild(skip);
+          actions.appendChild(add);
+          if (c.isSubscription) {
+            var subBtn = document.createElement('button'); subBtn.type = 'button'; subBtn.className = 'btn btn-soft btn-sm'; subBtn.setAttribute('data-sub-action', '1');
+            var subExists = S.invoiceSubscriptionDuplicate(c);
+            subBtn.textContent = subExists ? 'Abonnement déjà suivi ✓' : 'Créer l’abonnement';
+            subBtn.disabled = subExists;
+            subBtn.addEventListener('click', function () {
+              if (S.addSubscriptionCandidate(c)) {
+                subBtn.disabled = true; subBtn.textContent = 'Abonnement ajouté ✓';
+                S.toast('Abonnement ajouté — vérifie sa fréquence et sa prochaine échéance.');
+              } else { subBtn.disabled = true; subBtn.textContent = 'Abonnement déjà suivi ✓'; }
+            });
+            actions.appendChild(subBtn);
+          }
+          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.textContent = 'Non'; skip.addEventListener('click', function () { entry.skipped = true; card.remove(); updateBulk(); }); actions.appendChild(skip);
+          card.appendChild(actions);
           mailOut.appendChild(card); mailEntries.push(entry);
           if (!mailAddable(c)) entry.added = true;
         });
@@ -6479,6 +6494,15 @@
     out.sort(function (a, b) { return b.score - a.score || b.value - a.value; });
     return Math.round(out[0].value * 100) / 100;
   }
+  function invoiceFrequencyIn(text) {
+    var v = String(text || '');
+    if (/\b(par\s+semaine|chaque\s+semaine|toutes\s+les\s+semaines?|hebdomadaire|weekly|\/semaine)\b/i.test(v)) return 'weekly';
+    if (/\b(par\s+trimestre|chaque\s+trimestre|tous\s+les\s+3\s+mois|trimestriel(?:le)?|quarterly|\/trimestre)\b/i.test(v)) return 'quarterly';
+    if (/\b(tous\s+les\s+6\s+mois|par\s+semestre|chaque\s+semestre|semestriel(?:le)?|semiannual|\/semestre)\b/i.test(v)) return 'semiannual';
+    if (/\b(par\s+an|par\s+ann[eé]e|chaque\s+ann[eé]e|tous\s+les\s+ans?|tous\s+les\s+12\s+mois|annuel(?:le)?|yearly|annual|\/an)\b/i.test(v)) return 'yearly';
+    if (/\b(par\s+mois|chaque\s+mois|tous\s+les\s+mois|mensuel(?:le)?|monthly|\/mois)\b/i.test(v)) return 'monthly';
+    return '';
+  }
   S.parseInvoiceEmail = function (text) {
     var decoded = S.emailToText(text); if (!decoded) return [];
     var sources = decoded.split(/(?=^(?:De|From)\s*:)/im).map(function (x) { return x.trim(); }).filter(Boolean);
@@ -6527,10 +6551,13 @@
           if (dates[di].iso <= S.todayISO()) { if (/(date\s+(de\s+)?facture|invoice\s+date|date\s+d.achat|date\s+de\s+commande|date\s+de\s+paiement|pay[eé]\s+le|paid\s+on|le\s+\d)/i.test(around)) { chosenDate = dates[di].iso; break; } if (!chosenDate) chosenDate = dates[di].iso; }
         }
         if (!chosenDate) chosenDate = dateHeader || S.todayISO();
-        var isSub = /\b(abonnement|subscription|renouvellement|renews|renewal|mensualit[eé]|monthly\s+plan|par\s+mois|chaque\s+mois|par\s+an|chaque\s+ann[eé]e)\b/i.test(chunk + ' ' + (subjectRaw || ''));
+        var frequencyText = chunk + ' ' + (subjectRaw || '');
+        var isSub = /\b(abonnement|subscription|renouvellement|renews|renewal|mensualit[eé]|monthly\s+plan|par\s+mois|chaque\s+mois|par\s+an|chaque\s+ann[eé]e)\b/i.test(frequencyText);
         var category = S.guessPurchaseCategory(store, [subjectRaw, chunk].join(' '));
+        var subFrequency = invoiceFrequencyIn(frequencyText) || (isSub ? 'monthly' : '');
+        var subCategory = hit && S.SUB_CATEGORIES.indexOf(hit.category) >= 0 ? hit.category : 'Autre';
         var note = 'Facture par e-mail — préremplie' + (isSub ? ' · abonnement probable' : '') + ' ; tu peux vérifier dans Achats.';
-        out.push({ name: name || (store + ' — Facture'), store: store, amount: amount, date: chosenDate, category: category, isSubscription: isSub, note: note });
+        out.push({ name: name || (store + ' — Facture'), store: store, amount: amount, date: chosenDate, category: category, isSubscription: isSub, frequency: subFrequency, subCategory: subCategory, note: note });
       });
     });
     var seen = {}, uniq = [];
@@ -6545,6 +6572,45 @@
     if (!candidate || !candidate.name) return false;
     if (S.invoiceCandidateDuplicate(candidate)) return false;
     S.state.purchases.unshift({ id: S.uid('pur'), name: String(candidate.name).slice(0, 80), store: String(candidate.store || '').slice(0, 70), amount: Math.max(0, Math.round((Number(candidate.amount) || 0) * 100) / 100), date: S.parseISO(candidate.date) ? candidate.date : S.todayISO(), category: candidate.category || S.guessPurchaseCategory(candidate.store, candidate.note), note: String(candidate.note || 'Facture par e-mail').slice(0, 200), createdAt: Date.now(), updatedAt: Date.now() });
+    S.save(); return true;
+  };
+  S.invoiceSubscriptionName = function (candidate) {
+    if (!candidate) return '';
+    var store = String(candidate.store || '').trim();
+    var name = store && store !== 'E-mail' ? store : String(candidate.name || '').trim();
+    return name.slice(0, 80);
+  };
+  S.invoiceSubscriptionDuplicate = function (candidate) {
+    if (!candidate) return false;
+    var name = S.norm(S.invoiceSubscriptionName(candidate));
+    var amount = Number(candidate.amount) || 0;
+    return (S.state.subscriptions || []).some(function (s) { return S.norm(s.name) === name && Math.abs((Number(s.amount) || 0) - amount) < 0.01; });
+  };
+  S.nextSubscriptionDate = function (dateISO, frequency) {
+    var base = S.parseISO(dateISO) ? dateISO : S.todayISO();
+    var today = S.todayISO();
+    var freq = S.FREQUENCIES[frequency] ? frequency : 'monthly';
+    if (freq === 'weekly') {
+      var guardW = 0;
+      while (base < today && guardW < 520) { base = S.addDaysISO(base, 7); guardW++; }
+      if (base < today) base = S.addDaysISO(today, 7);
+      return base;
+    }
+    var months = freq === 'quarterly' ? 3 : freq === 'semiannual' ? 6 : freq === 'yearly' ? 12 : 1;
+    var guard = 0;
+    while (base < today && guard < 240) { base = S.addMonthsISO(base, months); guard++; }
+    if (base < today) base = S.addMonthsISO(today, months);
+    return base;
+  };
+  S.addSubscriptionCandidate = function (candidate) {
+    if (!candidate) return false;
+    var name = S.invoiceSubscriptionName(candidate);
+    if (!name || S.invoiceSubscriptionDuplicate(candidate)) return false;
+    var freq = S.FREQUENCIES[candidate.frequency] ? candidate.frequency : 'monthly';
+    var amount = Math.max(0, Math.round((Number(candidate.amount) || 0) * 100) / 100);
+    var category = S.SUB_CATEGORIES && S.SUB_CATEGORIES.indexOf(candidate.subCategory) >= 0 ? candidate.subCategory : 'Autre';
+    var sub = { id: S.uid('sub'), name: name, amount: amount, frequency: freq, category: category, status: 'active', nextDate: S.nextSubscriptionDate(candidate.date, freq), lastUsed: '', note: 'Ajouté depuis une facture e-mail — vérifie la fréquence et la prochaine échéance.', payments: [], createdAt: Date.now(), updatedAt: Date.now() };
+    S.state.subscriptions.push(sub);
     S.save(); return true;
   };
   var originalServerGoogleSync = S.serverGoogleSync;
@@ -7065,7 +7131,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.8.5';
+  S.APP_VERSION = '4.8.6';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -7217,7 +7283,7 @@
 })(window.SAVELY = window.SAVELY || {});
 
 
-/* SAVELY 4.8.5 — panneau d’administration professionnel */
+/* SAVELY 4.8.6 — panneau d’administration professionnel */
 (function (S) {
   'use strict';
   var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };
