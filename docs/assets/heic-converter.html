@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' data: blob:; style-src 'unsafe-inline'">
+<title>SAVELY — conversion HEIC</title>
+</head>
+<body>
+<script src="./vendor/heic2any.min.js?v=3.2.0"></script>
+<script>
+(function () {
+  'use strict';
+  window.addEventListener('message', async function (ev) {
+    if (ev.source !== window.parent) return;
+    var d = ev.data || {};
+    if (d.type !== 'savely-heic') return;
+    try {
+      if (typeof window.heic2any !== 'function') throw new Error('Convertisseur HEIC indisponible.');
+      var out = await window.heic2any({ blob: d.file, toType: 'image/jpeg', quality: 0.9 });
+      var blob = Array.isArray(out) ? out[0] : out;
+      if (!blob || !blob.size) throw new Error('La conversion HEIC n’a produit aucun fichier.');
+      window.parent.postMessage({ type: 'savely-heic-done', id: d.id, blob: blob }, '*');
+    } catch (e) {
+      window.parent.postMessage({ type: 'savely-heic-done', id: d.id, error: (e && e.message) || 'La conversion de cette photo HEIC a échoué.' }, '*');
+    }
+  });
+})();
+</script>
+</body>
+</html>

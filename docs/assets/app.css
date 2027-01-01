@@ -641,3 +641,8 @@ html.reduce-motion .hero::before{display:none}
 .settings-card a.privacy-link{font-weight:650}
 
 .side-note a:hover{color:var(--emerald-bright)}
+
+/* Vérification anti-robot Cloudflare Turnstile */
+.turnstile-slot{margin:2px 0 4px;min-height:0}
+.turnstile-slot:empty{display:none}
+.turnstile-slot iframe{max-width:100%;border-radius:12px}

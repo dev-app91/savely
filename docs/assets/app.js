@@ -136,6 +136,11 @@
     });
   };
 
+  S.safeUrl = function (value) {
+    var u = String(value == null ? '' : value).trim();
+    return /^https?:\/\//i.test(u) ? u : '';
+  };
+
   S.norm = function (value) {
     return String(value == null ? '' : value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
   };
@@ -646,9 +651,23 @@
   S.ACCOUNTS_KEY = 'savely:accounts:v1';
   S.SESSION_KEY = 'savely:session:v1';
   S.actions = S.actions || {};
+  /* Session volatile : une nouvelle ouverture de l’application redemande toujours la connexion. */
+  function readSession() {
+    try { var raw = sessionStorage.getItem(S.SESSION_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+  function writeSession(obj) {
+    try { sessionStorage.setItem(S.SESSION_KEY, JSON.stringify(obj)); } catch (e) {}
+    try { localStorage.removeItem(S.SESSION_KEY); } catch (e2) {}
+  }
+  function clearSession() {
+    try { sessionStorage.removeItem(S.SESSION_KEY); } catch (e) {}
+    try { localStorage.removeItem(S.SESSION_KEY); } catch (e2) {}
+  }
   var PBKDF2_ITERATIONS = 180000;
   /* Vérification e-mail côté serveur : Cloudflare Worker + KV + EmailJS avec clé privée. */
   S.VERIFY_ENDPOINT = 'https://savely-email-verify.mahe-savely.workers.dev';
+  /* Clé publique Turnstile (widget Cloudflare) — renseignée lors de la configuration du service. */
+  S.TURNSTILE_SITE_KEY = '0x4AAAAAAHMmtLkyK4wfzbr0';
 
   function readJSON(key, fallback) {
     try {
@@ -694,6 +713,83 @@
     return typeof S.VERIFY_ENDPOINT === 'string' && (/^https:\/\//.test(S.VERIFY_ENDPOINT) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(S.VERIFY_ENDPOINT));
   };
 
+  var turnstilePromise = null;
+  S.loadTurnstile = function () {
+    if (window.turnstile) return Promise.resolve(window.turnstile);
+    if (turnstilePromise) return turnstilePromise;
+    if (!S.TURNSTILE_SITE_KEY) return Promise.reject(new Error('La vérification anti-robot n’est pas configurée. Réessaie plus tard.'));
+    turnstilePromise = new Promise(function (resolve, reject) {
+      var settled = false;
+      function done() {
+        if (settled) return; settled = true;
+        if (window.turnstile) resolve(window.turnstile);
+        else { turnstilePromise = null; reject(new Error('La vérification anti-robot n’a pas pu se charger. Vérifie ta connexion puis réessaie.')); }
+      }
+      function failed() {
+        if (settled) return; settled = true; turnstilePromise = null;
+        reject(new Error('La vérification anti-robot n’a pas pu se charger. Vérifie ta connexion puis réessaie.'));
+      }
+      var script = document.querySelector('script[data-savely-turnstile]');
+      if (!script) {
+        script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true; script.defer = true;
+        script.setAttribute('data-savely-turnstile', '1');
+        document.head.appendChild(script);
+      }
+      script.addEventListener('load', done, { once: true });
+      script.addEventListener('error', failed, { once: true });
+      setTimeout(done, 8000);
+    });
+    return turnstilePromise;
+  };
+  S.requestTurnstileToken = function (container) {
+    if (!container) return Promise.reject(new Error('La vérification anti-robot est indisponible sur cet écran.'));
+    if (!S.TURNSTILE_SITE_KEY) return Promise.reject(new Error('La vérification anti-robot n’est pas configurée. Réessaie plus tard.'));
+    return S.loadTurnstile().then(function (ts) {
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        function done(token) { if (settled) return; settled = true; container._tsResolve = null; container._tsReject = null; resolve(token); }
+        function fail(err) { if (settled) return; settled = true; container._tsResolve = null; container._tsReject = null; reject(err || new Error('La vérification anti-robot a échoué. Réessaie.')); }
+        container._tsResolve = done;
+        container._tsReject = fail;
+        if (container._savelyTurnstileId != null) {
+          var existing = '';
+          try { existing = ts.getResponse(container._savelyTurnstileId); } catch (e) {}
+          if (existing) { done(existing); return; }
+          try { ts.reset(container._savelyTurnstileId); } catch (e2) {}
+          return;
+        }
+        try {
+          container.innerHTML = '';
+          container._savelyTurnstileId = ts.render(container, {
+            sitekey: S.TURNSTILE_SITE_KEY,
+            action: 'send_code',
+            theme: 'dark',
+            language: 'fr',
+            callback: function (token) { if (container._tsResolve) container._tsResolve(token); },
+            'expired-callback': function () { try { ts.reset(container._savelyTurnstileId); } catch (e) {} },
+            'timeout-callback': function () { if (container._tsReject) container._tsReject(new Error('La vérification anti-robot a expiré. Réessaie.')); },
+            'error-callback': function () { if (container._tsReject) container._tsReject(new Error('La vérification anti-robot a échoué. Réessaie.')); }
+          });
+        } catch (e3) { fail(new Error('La vérification anti-robot n’a pas pu démarrer. Réessaie.')); }
+      });
+    });
+  };
+  S.resetTurnstile = function (container) {
+    if (container && container._savelyTurnstileId != null && window.turnstile) {
+      try { window.turnstile.reset(container._savelyTurnstileId); } catch (e) {}
+    }
+  };
+  S.removeTurnstile = function (container) {
+    if (!container) return;
+    if (container._savelyTurnstileId != null) {
+      try { if (window.turnstile && window.turnstile.remove) window.turnstile.remove(container._savelyTurnstileId); } catch (e) {}
+      container._savelyTurnstileId = null;
+    }
+    container._tsResolve = null; container._tsReject = null;
+  };
+
   function verificationRequest(path, payload) {
     var base = String(S.VERIFY_ENDPOINT || '').replace(/\/+$/, '');
     return fetch(base + path, {
@@ -720,9 +816,9 @@
   }
 
   /* Demande un code : il est créé et envoyé uniquement par le Worker. */
-  S.sendVerificationCode = async function (email, name) {
+  S.sendVerificationCode = async function (email, name, turnstileToken) {
     if (!S.serverVerificationEnabled()) throw new Error('Le service de vérification n’est pas configuré. Réessaie plus tard.');
-    var data = await verificationRequest('/send-code', { email: email, name: name });
+    var data = await verificationRequest('/send-code', { email: email, name: name, turnstileToken: turnstileToken || '' });
     return { server: true, code: null, expiresIn: Number(data.expiresIn) || 600, resendIn: Number(data.resendIn) || 30 };
   };
 
@@ -828,7 +924,7 @@
     S.account = acc;
     S.activeStorageKey = key;
     S.state = state;
-    try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: acc.id, startedAt: now, lastSeenAt: now })); } catch (e4) {}
+    writeSession({ accountId: acc.id, startedAt: now, lastSeenAt: now });
     try { if (typeof S.celebrate === 'function') S.celebrate(); } catch (e5) {}
     return acc;
   };
@@ -850,7 +946,7 @@
     S.accountsSaveList(list);
     S.account = acc;
     S.activeStorageKey = S.stateStorageKey(acc.id);
-    try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: acc.id, startedAt: Date.now(), lastSeenAt: Date.now() })); } catch (e2) {}
+    writeSession({ accountId: acc.id, startedAt: Date.now(), lastSeenAt: Date.now() });
     S.loadState();
     if (!S.state.onboarded) {
       S.state.onboarded = true;
@@ -861,10 +957,12 @@
   };
 
   S.accountsResume = function () {
-    var sess = readJSON(S.SESSION_KEY, null);
+    /* Une session laissée en localStorage par une version précédente n’est jamais reprise. */
+    try { localStorage.removeItem(S.SESSION_KEY); } catch (eOld) {}
+    var sess = readSession();
     if (!sess || !sess.accountId) return null;
     var acc = S.accountsById(sess.accountId);
-    if (!acc) { try { localStorage.removeItem(S.SESSION_KEY); } catch (e) {} return null; }
+    if (!acc) { clearSession(); return null; }
     S.account = acc;
     S.activeStorageKey = S.stateStorageKey(acc.id);
     S.loadState();
@@ -878,7 +976,7 @@
 
   S.accountsLogout = function () {
     try { S.save(); } catch (e) {}
-    try { localStorage.removeItem(S.SESSION_KEY); } catch (e2) {}
+    clearSession();
     S.account = null;
     S.activeStorageKey = null;
     try { S.closeAllSheets(); } catch (e3) {}
@@ -939,8 +1037,8 @@
     } catch (e2) {}
     try { localStorage.removeItem(key); } catch (e3) {}
     try {
-      var sess = readJSON(S.SESSION_KEY, null);
-      if (sess && sess.accountId === accountId) localStorage.removeItem(S.SESSION_KEY);
+      var sess = readSession();
+      if (sess && sess.accountId === accountId) clearSession();
     } catch (e4) {}
     S.accountsSaveList(list.filter(function (a) { return a.id !== accountId; }));
     if (S.account && S.account.id === accountId) {
@@ -1077,6 +1175,7 @@
     }
 
     function setTab(tab) {
+      var oldTurnstile = panel.querySelector('.turnstile-slot'); if (oldTurnstile) S.removeTurnstile(oldTurnstile);
       var tabsWrap = el.querySelector('.auth-tabs'); if (tabsWrap) tabsWrap.style.display = '';
       tabs.forEach(function (b) {
         var on = b.getAttribute('data-auth-tab') === tab;
@@ -1108,6 +1207,7 @@
             '<div class="field"><label for="signupEmail">Adresse e-mail</label><input class="input" id="signupEmail" type="email" inputmode="email" autocomplete="email" placeholder="toi@exemple.fr" value="' + S.esc(signupDraftEmail) + '" required><span class="field-error" data-auth-err="email">Saisis une adresse e-mail valide.</span></div>' +
             '<div class="field"><label for="signupPassword">Mot de passe</label><div class="pwd-wrap"><input class="input" id="signupPassword" type="password" autocomplete="new-password" placeholder="8 caractères minimum" required><button type="button" class="pwd-toggle" aria-label="Afficher le mot de passe">' + S.icon('eye', 17) + '</button></div><div class="pwd-meter" id="pwdMeter"><i></i><i></i><i></i><i></i><span id="pwdLabel">8 caractères minimum</span></div><span class="field-error" data-auth-err="password">8 caractères minimum.</span></div>' +
             '<div class="field"><label for="signupConfirm">Confirmer le mot de passe</label><input class="input" id="signupConfirm" type="password" autocomplete="new-password" placeholder="Répète ton mot de passe" required><span class="field-error" data-auth-err="confirm">Les mots de passe ne correspondent pas.</span></div>' +
+            '<div class="turnstile-slot" id="turnstileSignup" aria-label="Vérification anti-robot"></div>' +
             '<div class="auth-error" id="authError" role="alert" hidden></div>' +
             '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('user-plus', 17) + ' Créer mon compte</button>' +
           '</form>' +
@@ -1179,18 +1279,22 @@
           mark('confirm', !confirm || confirm !== pwd);
           if (!ok) return;
           var btn = sf.querySelector('.auth-submit'); if (btn.disabled) return;
-          var original = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Création du compte…';
+          var original = btn.innerHTML; var tsBox = sf.querySelector('#turnstileSignup');
+          btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Vérification anti-robot…';
           try {
+            var tsToken = await S.requestTurnstileToken(tsBox);
             btn.innerHTML = '<span class="spinner"></span> Préparation du compte…';
             var prep = await S.accountsPrepare({ name: name, email: email, password: pwd, currency: cur });
             btn.innerHTML = '<span class="spinner"></span> Envoi du code…';
-            var sent = await S.sendVerificationCode(prep.acc.email, prep.acc.name);
+            var sent = await S.sendVerificationCode(prep.acc.email, prep.acc.name, tsToken);
             var ttlSec = sent.expiresIn || (sent.server ? 600 : 900);
             var resendSec = sent.resendIn || 30;
             S._pendingSignup = { prep: prep, code: sent.code || null, server: !!sent.server, expiresIn: ttlSec, resendIn: resendSec, expiresAt: Date.now() + ttlSec * 1000, attempts: 0, sentAt: Date.now(), resendAt: Date.now() + resendSec * 1000, email: prep.acc.email, name: prep.acc.name, currency: cur };
+            S.removeTurnstile(tsBox);
             renderVerifyStep();
           } catch (err) {
             btn.disabled = false; btn.innerHTML = original;
+            S.resetTurnstile(tsBox);
             showError(err && err.message ? err.message : 'Création impossible.');
           }
         });
@@ -1207,6 +1311,7 @@
         '<div class="otp-intro"><span class="otp-icon">' + S.icon('mail', 24) + '</span><div><strong>Code envoyé</strong><span>Un e-mail contenant un code à 6 chiffres vient de partir vers</span><b>' + S.esc(pending.email) + '</b></div></div>' +
         '<form id="verifyForm" class="auth-form" novalidate autocomplete="off">' +
           '<div class="field"><label for="verifyCode">Code de vérification</label><input class="input otp-input" id="verifyCode" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" aria-describedby="verifyHint" required></div>' +
+          '<div class="turnstile-slot" id="turnstileVerify" aria-label="Vérification anti-robot pour un nouveau code"></div>' +
           '<div class="auth-error" id="verifyError" role="alert" hidden></div>' +
           '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('shield-check', 17) + ' Vérifier et créer mon compte</button>' +
         '</form>' +
@@ -1262,23 +1367,29 @@
         vClear();
         if (Date.now() < cur.resendAt) { vShow('Patiente encore ' + Math.ceil((cur.resendAt - Date.now()) / 1000) + ' s avant de demander un nouveau code.'); return; }
         if (resend.disabled) return;
-        resend.disabled = true; resend.innerHTML = '<span class="spinner"></span> Envoi…';
+        var tsBox = panel.querySelector('#turnstileVerify');
+        resend.disabled = true; resend.innerHTML = '<span class="spinner"></span> Vérification…';
         try {
-          var resent = await S.sendVerificationCode(cur.email, cur.name);
+          var tsToken = await S.requestTurnstileToken(tsBox);
+          resend.innerHTML = '<span class="spinner"></span> Envoi…';
+          var resent = await S.sendVerificationCode(cur.email, cur.name, tsToken);
           cur.server = true; cur.code = null; cur.expiresIn = resent.expiresIn || cur.expiresIn; cur.resendIn = resent.resendIn || cur.resendIn;
           cur.expiresAt = Date.now() + (cur.expiresIn || 600) * 1000; cur.attempts = 0; cur.sentAt = Date.now(); cur.resendAt = Date.now() + (cur.resendIn || 30) * 1000;
           inp.value = ''; inp.classList.remove('invalid');
           var hintSpan = panel.querySelector('#verifyHint span');
           if (hintSpan) hintSpan.textContent = 'Code valable ' + Math.max(1, Math.round((cur.expiresIn || 900) / 60)) + ' minutes. Vérifie aussi tes courriers indésirables.';
           S.toast('Un nouveau code vient d’être envoyé.');
+          S.resetTurnstile(tsBox);
         } catch (ex) {
           if (ex && ex.retryAfter) cur.resendAt = Date.now() + Number(ex.retryAfter) * 1000;
+          S.resetTurnstile(tsBox);
           vShow(ex && ex.message ? ex.message : 'Envoi impossible.');
         }
         if (resend.isConnected) { resend.disabled = false; resend.innerHTML = 'Renvoyer le code'; }
       });
       var change = panel.querySelector('#changeSignup');
       change.addEventListener('click', function () {
+        S.removeTurnstile(panel.querySelector('#turnstileVerify'));
         var cur = S._pendingSignup;
         if (cur) { legacyName = cur.name; legacyCurrency = cur.currency; signupDraftEmail = cur.email; }
         S._pendingSignup = null;
@@ -1660,20 +1771,46 @@
     return type === 'image/heic' || type === 'image/heif' || /\.(heic|heif)$/.test(name);
   };
 
+  var heicSeq = 0;
+  /* La conversion HEIC s’exécute dans une page locale dédiée : la bibliothèque tierce utilise
+     l’évaluation dynamique, autorisée uniquement dans ce cadre isolé, jamais dans l’application. */
+  S.convertHeicInFrame = function (file) {
+    return new Promise(function (resolve, reject) {
+      var id = 'heic_' + (++heicSeq) + '_' + Date.now();
+      var frame = document.createElement('iframe');
+      frame.title = 'Conversion HEIC';
+      frame.setAttribute('aria-hidden', 'true');
+      frame.setAttribute('tabindex', '-1');
+      frame.style.cssText = 'position:fixed;width:1px;height:1px;left:-9999px;top:-9999px;border:0;opacity:0;pointer-events:none';
+      var settled = false;
+      var timer = null;
+      function cleanup() { window.removeEventListener('message', onMsg); if (timer) clearTimeout(timer); if (frame.parentNode) frame.parentNode.removeChild(frame); }
+      function finish(err, blob) { if (settled) return; settled = true; cleanup(); if (err) reject(err); else resolve(blob); }
+      function onMsg(ev) {
+        if (!frame.contentWindow || ev.source !== frame.contentWindow) return;
+        var d = ev.data || {};
+        if (d.type !== 'savely-heic-done' || d.id !== id) return;
+        if (d.error) finish(new Error(d.error));
+        else if (d.blob && d.blob.size) finish(null, d.blob);
+        else finish(new Error('La conversion HEIC n’a produit aucun fichier.'));
+      }
+      timer = setTimeout(function () { finish(new Error('La conversion HEIC a expiré. Réessaie avec une photo plus légère.')); }, 45000);
+      window.addEventListener('message', onMsg);
+      frame.addEventListener('load', function () {
+        try { frame.contentWindow.postMessage({ type: 'savely-heic', id: id, file: file }, '*'); }
+        catch (e) { finish(new Error('La conversion HEIC a échoué. Exporte la photo en JPG depuis Photos puis réessaie.')); }
+      }, { once: true });
+      frame.src = new URL('./assets/heic-converter.html?v=3.2.0', document.baseURI).href;
+      document.body.appendChild(frame);
+    });
+  };
   var heicLibPromise = null;
   S.ensureHeicLib = function () {
     if (typeof window.heic2any === 'function') return Promise.resolve(window.heic2any);
     if (heicLibPromise) return heicLibPromise;
-    heicLibPromise = new Promise(function (resolve, reject) {
-      var s = document.createElement('script');
-      s.src = new URL('./assets/vendor/heic2any.min.js?v=3.2.0', document.baseURI).href;
-      s.async = true;
-      s.onload = function () {
-        if (typeof window.heic2any === 'function') resolve(window.heic2any);
-        else { heicLibPromise = null; reject(new Error('Convertisseur HEIC indisponible.')); }
-      };
-      s.onerror = function () { heicLibPromise = null; reject(new Error('Impossible de charger le convertisseur HEIC. Vérifie ta connexion puis réessaie.')); };
-      document.head.appendChild(s);
+    heicLibPromise = Promise.resolve(function (opts) {
+      var blob = opts && opts.blob ? opts.blob : opts;
+      return S.convertHeicInFrame(blob);
     });
     return heicLibPromise;
   };
@@ -1766,7 +1903,7 @@
     container.innerHTML = '<div class="pdf-status"><span class="spinner"></span> Chargement du PDF…</div>';
     var lib = await S.ensurePdfLib();
     if (token !== S._pdfToken || !container.isConnected) return;
-    var loadingTask = lib.getDocument({ url: url });
+    var loadingTask = lib.getDocument({ url: url, isEvalSupported: false });
     S._pdfLoading = loadingTask;
     var pdf = await loadingTask.promise;
     if (token !== S._pdfToken || !container.isConnected) return;
@@ -1817,7 +1954,7 @@
           'if(!window.pdfjsLib){fail();return;}' +
           'pdfjsLib.GlobalWorkerOptions.workerSrc=' + JSON.stringify(pdfWorker) + ';' +
           'var dpr=Math.min(window.devicePixelRatio||1,2);' +
-          'pdfjsLib.getDocument({url:url}).promise.then(function(pdf){' +
+          'pdfjsLib.getDocument({url:url,isEvalSupported:false}).promise.then(function(pdf){' +
             'box.innerHTML="";var w=Math.min(900,Math.max(260,window.innerWidth-24));var n=1;' +
             'function next(){if(n>pdf.numPages)return;pdf.getPage(n).then(function(page){' +
               'var base=page.getViewport({scale:1});var css=w/base.width;var vp=page.getViewport({scale:css*dpr});' +
@@ -2241,7 +2378,7 @@
       title: 'Ajouter',
       subtitle: 'Que veux-tu enregistrer ?',
       body: '<div class="list">' + items.map(function (it) {
-        return '<a class="row-card" href="' + it.href + '"><span class="stat-ico ' + it.cls + '">' + S.icon(it.icon, 19) + '</span><div class="row-main"><div class="row-title">' + it.title + '</div><div class="row-sub">' + it.sub + '</div></div><span class="row-chev">' + S.icon('chevron-right', 18) + '</span></a>';
+        return '<a class="row-card" href="' + it.href + '"><span class="stat-ico ' + it.cls + '">' + S.icon(it.icon, 19) + '</span><div class="row-main"><div class="row-title">' + S.esc(it.title) + '</div><div class="row-sub">' + S.esc(it.sub) + '</div></div><span class="row-chev">' + S.icon('chevron-right', 18) + '</span></a>';
       }).join('') + '</div>'
     });
   };
@@ -3875,7 +4012,7 @@
         '<div class="meta-box"><span>' + (p.usedAt ? 'Utilisée le' : 'Ajoutée le') + '</span><strong>' + S.fmtDate(S.toISO(p.usedAt ? new Date(p.usedAt) : new Date(p.createdAt || Date.now()))) + '</strong></div>' +
       '</div>' +
       (p.note ? '<div class="note-box" style="margin-top:10px">' + S.esc(p.note) + '</div>' : '') +
-      (p.url ? '<div style="margin-top:12px"><a class="btn btn-ghost btn-block" href="' + S.esc(p.url) + '" target="_blank" rel="noopener noreferrer">' + S.icon('arrow-up-right', 16) + ' Ouvrir l’offre sur le site du marchand</a></div>' : '') +
+      (S.safeUrl(p.url) ? '<div style="margin-top:12px"><a class="btn btn-ghost btn-block" href="' + S.esc(S.safeUrl(p.url)) + '" target="_blank" rel="noopener noreferrer">' + S.icon('arrow-up-right', 16) + ' Ouvrir l’offre sur le site du marchand</a></div>' : '') +
       '<div class="action-row"><button type="button" class="btn btn-ghost" data-action="edit-promo" data-id="' + S.esc(p.id) + '">' + S.icon('pencil', 15) + ' Modifier</button><button type="button" class="btn btn-danger" data-action="delete-promo" data-id="' + S.esc(p.id) + '">' + S.icon('trash', 15) + ' Supprimer</button></div>';
     var footer = p.usedAt
       ? '<button type="button" class="btn btn-ghost btn-block" data-action="unuse-promo" data-id="' + S.esc(p.id) + '">' + S.icon('rotate-ccw', 16) + ' Annuler l’utilisation</button>'
@@ -4418,7 +4555,7 @@
       S.accountsSaveList(list);
       S.account = existing;
       S.activeStorageKey = S.stateStorageKey(existing.id);
-      try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: existing.id, startedAt: Date.now(), lastSeenAt: Date.now() })); } catch (e) {}
+      writeSession({ accountId: existing.id, startedAt: Date.now(), lastSeenAt: Date.now() });
       S.loadState();
       if (!S.state.onboarded) { S.state.onboarded = true; if (!S.state.profile.name) S.state.profile.name = existing.name || ''; S.save(); }
       return { acc: existing, isNew: false, linked: linked };
@@ -4439,7 +4576,7 @@
     try { S.accountsSaveList(fresh); } catch (e3) { try { localStorage.removeItem(key); } catch (e4) {} throw e3; }
     if (legacy) { try { localStorage.removeItem(S.STORAGE_KEY); localStorage.removeItem(S.OLD_SUBS_KEY); localStorage.removeItem(S.OLD_PURCHASES_KEY); } catch (e5) {} }
     S.account = acc; S.activeStorageKey = key; S.state = state;
-    try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: acc.id, startedAt: now, lastSeenAt: now })); } catch (e6) {}
+    writeSession({ accountId: acc.id, startedAt: now, lastSeenAt: now });
     try { if (typeof S.celebrate === 'function') S.celebrate(); } catch (e7) {}
     return { acc: acc, isNew: true, linked: false };
   };

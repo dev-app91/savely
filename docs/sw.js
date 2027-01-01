@@ -4,7 +4,7 @@ const CORE = [
   './', './index.html', './abonnements.html', './achats.html', './documents.html', './garanties.html',
   './promotions.html', './notifications.html', './parametres.html', './confidentialite.html', './404.html',
   './assets/app.css?v=3.2.0', './assets/app.js?v=3.2.0', './manifest.webmanifest?v=3.2.0', './favicon.ico',
-  './assets/vendor/heic2any.min.js', './assets/vendor/pdf.min.js', './assets/vendor/pdf.worker.min.js',
+  './assets/heic-converter.html?v=3.2.0', './assets/vendor/heic2any.min.js', './assets/vendor/pdf.min.js', './assets/vendor/pdf.worker.min.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 

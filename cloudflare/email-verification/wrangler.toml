@@ -11,12 +11,22 @@ enabled = true
 binding = "OTP_KV"
 id = "107a184725da4430989a5d3d709dae57"
 
+[[durable_objects.bindings]]
+name = "OTP_DO"
+class_name = "OtpGate"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OtpGate"]
+
 [vars]
 ALLOWED_ORIGINS = "https://dev-app91.github.io"
 EMAILJS_SERVICE_ID = "service_qm0hgbm"
 EMAILJS_TEMPLATE_ID = "template_yi2w58i"
 EMAILJS_PUBLIC_KEY = "A0T2u6a5GQxQhLbE5"
+MAX_GLOBAL_PER_DAY = "300"
 
 # Secrets à définir avec wrangler secret put (jamais dans ce fichier) :
 #   OTP_PEPPER
 #   EMAILJS_PRIVATE_KEY
+#   TURNSTILE_SECRET_KEY
