@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.8.0';
+  S.APP_VERSION = '4.8.1';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5302,7 +5302,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.0', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.1', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5317,7 +5317,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.0', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.1', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -5479,7 +5479,7 @@
         '<p class="tiny muted" style="margin-top:10px;line-height:1.55">Les réponses sont générées automatiquement et peuvent contenir des erreurs. Ne communique jamais de mot de passe, de numéro de carte bancaire ni de secret.</p></section>';
       html += '<section class="panel" aria-label="Synchronisation automatique" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('repeat', 18) + ' Synchronisation automatique</div></div>' +
         '<p class="small muted" style="line-height:1.55;margin-bottom:10px">Tes abonnements, achats, garanties, retours, promotions, notifications et préférences sont synchronisés automatiquement avec ton compte serveur sécurisé (Cloudflare KV) et retrouvés sur tes autres appareils.</p>' +
-        '<div class="action-row"><button type="button" id="syncEnableBtn" class="btn btn-soft btn-sm" style="display:none" aria-hidden="true">Synchronisation automatique</button><button type="button" id="syncNowBtn" class="btn btn-ghost btn-sm">' + S.icon('repeat', 15) + ' Synchroniser maintenant</button></div><div id="syncStatus" class="small muted" style="margin-top:9px"></div></section>';
+        '<div class="action-row"><button type="button" id="syncEnableBtn" class="btn btn-soft btn-sm" disabled>Synchronisation en attente…</button><button type="button" id="syncNowBtn" class="btn btn-ghost btn-sm">' + S.icon('repeat', 15) + ' Synchroniser maintenant</button></div><div id="syncStatus" class="small muted" style="margin-top:9px"></div></section>';
       html += '<section class="panel" aria-label="Factures par e-mail" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('file-text', 18) + ' Factures depuis mes e-mails</div></div>' +
         '<p class="small muted" style="line-height:1.55;margin-bottom:10px">La lecture automatique de ta boîte mail reste <strong>désactivée sans ton accord</strong>. Dépose un fichier <strong>.eml</strong>, <strong>.txt</strong> ou <strong>.html</strong>, ou colle le texte d’un e-mail : l’analyse se lance automatiquement. Les factures détectées sont préremplies (nom, commerçant, montant, date, catégorie) et rien n’est ajouté avant ta confirmation.</p>' +
         '<div class="field"><label for="mailScanFile">Fichier e-mail <span class="opt">facultatif</span></label><input id="mailScanFile" class="input" type="file" accept=".eml,.txt,.html,.htm,message/rfc822,text/plain,text/html"></div>' +
@@ -5578,13 +5578,19 @@
       var syncEnableBtn = view.querySelector('#syncEnableBtn'), syncNowBtn = view.querySelector('#syncNowBtn'), syncStatus = view.querySelector('#syncStatus');
       function refreshSyncUI() {
         if (!syncStatus) return;
-        if (syncEnableBtn) { syncEnableBtn.style.display = 'none'; syncEnableBtn.setAttribute('aria-hidden', 'true'); }
         if (typeof S.updateSyncUI === 'function') { S.updateSyncUI(); return; }
         var mail = (S.serverSession && S.serverSession.account && S.serverSession.account.email) || (S.serverSession && S.serverSession.email) || 'ton compte';
         if (!S.serverSession) syncStatus.textContent = 'Connecte-toi avec Google pour activer la synchronisation automatique.';
         else syncStatus.textContent = 'Synchronisation automatique activée pour ' + mail + ' — toutes tes données sont enregistrées et retrouvées sur tes appareils.';
       }
       refreshSyncUI();
+      if (syncEnableBtn) syncEnableBtn.addEventListener('click', async function () {
+        if (!S.serverSession) { if (typeof S.openCenterSyncLogin === 'function') S.openCenterSyncLogin(); else window.location.href = 'aide-ia.html'; return; }
+        syncEnableBtn.disabled = true;
+        try { await S.syncNow({ silent: true }); if (S.refresh) S.refresh(false); S.toast('Tout est synchronisé.'); }
+        catch (err) { S.toast(err && err.message ? err.message : 'Synchronisation impossible.', 'error'); }
+        if (typeof S.updateSyncUI === 'function') S.updateSyncUI();
+      });
       if (syncNowBtn) syncNowBtn.addEventListener('click', async function () {
         if (!S.serverSession) { S.toast('Connecte-toi avec Google pour synchroniser.', 'error'); return; }
         syncNowBtn.disabled = true;
@@ -5759,10 +5765,11 @@
   function accountMail() { return (S.serverSession && S.serverSession.account && S.serverSession.account.email) || (S.serverSession && S.serverSession.email) || 'ton compte'; }
   async function syncFetch(url, opts, timeoutMs) {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) throw syncErr('offline', 'Hors ligne — les modifications seront envoyées dès le retour du réseau.');
-    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var keepalive = !!(opts && opts.keepalive);
+    var ctrl = !keepalive && typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs || 15000) : null;
     try {
-      var o = Object.assign({}, opts || {}); if (ctrl) o.signal = ctrl.signal;
+      var o = Object.assign({}, opts || {}); if (ctrl) o.signal = ctrl.signal; if (keepalive) o.keepalive = true;
       return await fetch(url, o);
     } catch (e) {
       if (e && (e.name === 'AbortError' || (ctrl && ctrl.signal && ctrl.signal.aborted))) throw syncErr('timeout', 'Le serveur met trop de temps à répondre.');
@@ -5771,7 +5778,7 @@
   }
   S.syncStatus = null;
   try { S.syncStatus = JSON.parse(localStorage.getItem(SYNC_STATUS_KEY) || 'null'); } catch (e) {}
-  if (!S.syncStatus || S.syncStatus.state === 'syncing') S.syncStatus = { state: 'idle', message: '', at: 0 };
+  if (!S.syncStatus || S.syncStatus.state === 'syncing' || S.syncStatus.state === 'synced' || S.syncStatus.state === 'offline' || S.syncStatus.state === 'retrying' || S.syncStatus.state === 'error' || S.syncStatus.state === 'auth') S.syncStatus = { state: 'idle', message: '', at: 0 };
   function setSyncState(state, message) {
     S.syncStatus = { state: state, message: message || '', at: Date.now() };
     try { localStorage.setItem(SYNC_STATUS_KEY, JSON.stringify(S.syncStatus)); } catch (e) {}
@@ -5807,6 +5814,32 @@
     }
     if (el) el.textContent = text;
     if (cs) cs.textContent = ctext;
+    var hasSession = !!(S.serverSession && S.serverSession.token);
+    var synced = hasSession && st.state === 'synced';
+    var pendingBtn = document.getElementById('syncEnableBtn');
+    if (pendingBtn) {
+      if (synced) {
+        pendingBtn.style.display = 'none';
+        pendingBtn.setAttribute('aria-hidden', 'true');
+        pendingBtn.disabled = true;
+      } else {
+        pendingBtn.style.display = '';
+        pendingBtn.removeAttribute('aria-hidden');
+        pendingBtn.setAttribute('aria-hidden', 'false');
+        if (!hasSession) { pendingBtn.disabled = false; pendingBtn.textContent = 'Se connecter pour synchroniser'; }
+        else if (st.state === 'syncing') { pendingBtn.disabled = true; pendingBtn.textContent = 'Synchronisation en cours…'; }
+        else if (st.state === 'offline') { pendingBtn.disabled = false; pendingBtn.textContent = 'Réessayer la synchronisation'; }
+        else if (st.state === 'retrying') { pendingBtn.disabled = false; pendingBtn.textContent = 'Réessayer maintenant'; }
+        else { pendingBtn.disabled = false; pendingBtn.textContent = 'Réessayer la synchronisation'; }
+      }
+    }
+    var centerBtn = document.getElementById('centerSyncBtn');
+    if (centerBtn) {
+      if (!hasSession) { centerBtn.disabled = false; centerBtn.textContent = 'Se connecter'; }
+      else if (st.state === 'syncing') { centerBtn.disabled = true; centerBtn.textContent = 'Synchronisation…'; }
+      else if (!synced) { centerBtn.disabled = false; centerBtn.textContent = 'Réessayer la synchronisation'; }
+      else { centerBtn.disabled = false; centerBtn.textContent = 'Synchroniser'; }
+    }
   }
   S.updateSyncUI = renderSyncUI;
 
@@ -5929,7 +5962,9 @@
   S.pushStateToServer = async function (opts) {
     opts = opts || {};
     if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi d’abord avec Google pour activer la synchronisation.');
-    var res = await syncFetch(S.VERIFY_ENDPOINT + '/sync/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'save', state: statePayload(opts.state || S.state), baseUpdatedAt: Number(opts.baseUpdatedAt) || 0 }) }, 15000);
+    var pushOpts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'save', state: statePayload(opts.state || S.state), baseUpdatedAt: Number(opts.baseUpdatedAt) || 0 }) };
+    if (opts.keepalive) pushOpts.keepalive = true;
+    var res = await syncFetch(S.VERIFY_ENDPOINT + '/sync/state', pushOpts, 15000);
     var data = null; try { data = await res.json(); } catch (e) {}
     if (res.status === 409 || (data && data.error === 'conflict')) {
       var err = new Error((data && data.message) || 'Les données ont changé sur un autre appareil.');
@@ -5981,6 +6016,26 @@
     if (isNetErr(err) || err && err.code === 'timeout') { setSyncState('retrying', ''); }
     else setSyncState('error', err && err.message ? err.message : 'Synchronisation impossible.');
     scheduleRetry();
+  }
+  function hasUnsyncedLocal() {
+    if (!S.state) return false;
+    if (S.syncStatus && S.syncStatus.state !== 'synced') return true;
+    var meta = loadMeta();
+    var stamp = Number(S.state.updatedAt) || 0;
+    return stamp > Number(meta.localUpdatedAt || 0);
+  }
+  function flushOnHide() {
+    if (!S.serverSession || !S.serverSession.token || !S.state) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { setSyncState('offline', ''); return; }
+    if (!hasUnsyncedLocal()) return;
+    var meta = loadMeta();
+    var stamp = Number(S.state.updatedAt) || Date.now();
+    if (stamp <= Number(meta.localUpdatedAt || 0)) return;
+    try {
+      S.pushStateToServer({ state: S.state, baseUpdatedAt: Number(meta.serverUpdatedAt) || 0, keepalive: true }).then(function (saved) {
+        meta.localUpdatedAt = stamp; meta.serverUpdatedAt = Number(saved.updatedAt) || meta.serverUpdatedAt; meta.baseState = statePayload(S.state); saveMeta(meta);
+      }).catch(function () {});
+    } catch (e) {}
   }
   async function pushWithRetry(state, baseUpdatedAt, meta) {
     var cur = state, base = Number(baseUpdatedAt) || 0;
@@ -6103,8 +6158,16 @@
   };
   if (!S._fullSyncBootHooked) {
     S._fullSyncBootHooked = true;
-    setTimeout(function () { if (S.serverSession && S.state) { renderSyncUI(); S.scheduleSync(350); } else renderSyncUI(); }, 1000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden && S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.scheduleSync(120); });
+    setTimeout(function () { if (S.serverSession && S.state) { renderSyncUI(); S.scheduleSync(120); } else renderSyncUI(); }, 350);
+    document.addEventListener('visibilitychange', function () {
+      if (!S.serverSession || !S.state) return;
+      if (document.hidden) {
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) { if (hasUnsyncedLocal()) S.syncNow({ silent: true, background: true }).catch(function () {}); }
+      } else if (typeof navigator === 'undefined' || navigator.onLine !== false) S.scheduleSync(120);
+    });
+    window.addEventListener('pagehide', flushOnHide);
+    window.addEventListener('beforeunload', flushOnHide);
+    window.addEventListener('pageshow', function () { if (S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.scheduleSync(150); });
     window.addEventListener('online', function () {
       if (!S.serverSession || !S.state) return;
       syncRetryCount = 0; if (syncRetryTimer) { clearTimeout(syncRetryTimer); syncRetryTimer = null; }
@@ -6113,7 +6176,7 @@
     });
     window.addEventListener('offline', function () { if (S.serverSession) setSyncState('offline', ''); });
     window.addEventListener('focus', function () { if (S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.scheduleSync(250); });
-    setInterval(function () { if (!document.hidden && S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.syncNow({ silent: true }).catch(function () {}); }, 15000);
+    setInterval(function () { if (S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.syncNow({ silent: true, background: true }).catch(function () {}); }, 15000);
   }
 
   S.guessPurchaseCategory = function (store, text) {
@@ -6735,7 +6798,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.8.0';
+  S.APP_VERSION = '4.8.1';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -6887,7 +6950,7 @@
 })(window.SAVELY = window.SAVELY || {});
 
 
-/* SAVELY 4.8.0 — panneau d’administration professionnel */
+/* SAVELY 4.8.1 — panneau d’administration professionnel */
 (function (S) {
   'use strict';
   var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };
