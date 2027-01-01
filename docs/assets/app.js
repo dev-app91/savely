@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.1.0';
+  S.APP_VERSION = '4.2.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -654,13 +654,14 @@
   S.ACCOUNTS_KEY = 'savely:accounts:v1';
   S.SESSION_KEY = 'savely:session:v1';
   S.actions = S.actions || {};
-  /* Session volatile : une nouvelle ouverture de l’application redemande toujours la connexion. */
+  /* Session persistante sur l’appareil : l’ouverture suivante reprend le compte sans redemander la connexion. */
   function readSession() {
-    try { var raw = sessionStorage.getItem(S.SESSION_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+    try { var raw = sessionStorage.getItem(S.SESSION_KEY) || localStorage.getItem(S.SESSION_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
   }
   function writeSession(obj) {
-    try { sessionStorage.setItem(S.SESSION_KEY, JSON.stringify(obj)); } catch (e) {}
-    try { localStorage.removeItem(S.SESSION_KEY); } catch (e2) {}
+    var raw = JSON.stringify(obj);
+    try { sessionStorage.setItem(S.SESSION_KEY, raw); } catch (e) {}
+    try { localStorage.setItem(S.SESSION_KEY, raw); } catch (e2) {}
   }
   function clearSession() {
     try { sessionStorage.removeItem(S.SESSION_KEY); } catch (e) {}
@@ -966,11 +967,9 @@
   };
 
   S.accountsResume = function () {
-    /* Une session laissée en localStorage par une version précédente n’est jamais reprise. */
-    try { localStorage.removeItem(S.SESSION_KEY); } catch (eOld) {}
     var sess = readSession();
     if (!sess || !sess.accountId) return null;
-    if (!sess.startedAt || (Date.now() - Number(sess.startedAt)) > 24 * 3600 * 1000) { clearSession(); return null; }
+    if (!sess.startedAt || (Date.now() - Number(sess.startedAt)) > 30 * 24 * 3600 * 1000) { clearSession(); return null; }
     var acc = S.accountsById(sess.accountId);
     if (!acc) { clearSession(); return null; }
     S.account = acc;
@@ -4993,14 +4992,17 @@
   'use strict';
   S.SERVER_SESSION_KEY = 'savely:serverSession:v1';
   S.loadServerSession = function () {
-    try { localStorage.removeItem(S.SERVER_SESSION_KEY); } catch (eOld) {}
-    try { var raw = sessionStorage.getItem(S.SERVER_SESSION_KEY); var obj = raw ? JSON.parse(raw) : null; return obj && obj.token ? obj : null; } catch (e) { return null; }
+    try {
+      var raw = localStorage.getItem(S.SERVER_SESSION_KEY) || sessionStorage.getItem(S.SERVER_SESSION_KEY);
+      if (raw && !localStorage.getItem(S.SERVER_SESSION_KEY)) localStorage.setItem(S.SERVER_SESSION_KEY, raw);
+      var obj = raw ? JSON.parse(raw) : null; return obj && obj.token ? obj : null;
+    } catch (e) { return null; }
   };
   S.serverSession = S.loadServerSession();
   S.saveServerSession = function (obj) {
     S.serverSession = obj || null;
-    try { if (obj) sessionStorage.setItem(S.SERVER_SESSION_KEY, JSON.stringify(obj)); else sessionStorage.removeItem(S.SERVER_SESSION_KEY); } catch (e) {}
-    try { localStorage.removeItem(S.SERVER_SESSION_KEY); } catch (eOld2) {}
+    try { if (obj) localStorage.setItem(S.SERVER_SESSION_KEY, JSON.stringify(obj)); else localStorage.removeItem(S.SERVER_SESSION_KEY); } catch (e) {}
+    try { sessionStorage.removeItem(S.SERVER_SESSION_KEY); } catch (eOld2) {}
   };
   S.serverGoogleSync = async function (credential) {
     if (!credential) return null;
@@ -5492,7 +5494,7 @@
       '<label class="savely-pref"><span>Grand texte (plus lisible)</span><input type="checkbox" id="prefLarge"' + (prefs.largeText ? ' checked' : '') + '></label>' +
       '<label class="savely-pref"><span>Réduire les animations</span><input type="checkbox" id="prefMotion"' + (prefs.reduceMotion ? ' checked' : '') + '></label>' +
       '<label class="savely-pref"><span>Masquer le bouton IA flottant</span><input type="checkbox" id="prefHideFab"' + (prefs.hideFab ? ' checked' : '') + '></label>' +
-      '<label class="savely-pref"><span>Verrouillage auto après 20 min d’inactivité</span><input type="checkbox" id="prefAutoLock"' + (prefs.autoLock !== false ? ' checked' : '') + '></label>' +
+      '<label class="savely-pref"><span>Verrouillage auto après 20 min d’inactivité</span><input type="checkbox" id="prefAutoLock"' + (prefs.autoLock ? ' checked' : '') + '></label>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" id="savelyLockNow" class="btn btn-ghost btn-sm">Verrouiller maintenant</button>' +
       '<button type="button" id="savelyReplayGuide" class="btn btn-soft btn-sm">Revoir le guide de démarrage</button></div>';
     document.body.appendChild(p);
@@ -5560,7 +5562,7 @@
   try { if (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') location.replace('https://' + location.host + location.pathname + location.search + location.hash); } catch (e) {}
   var IDLE_MS = 20 * 60 * 1000;
   var timer = null;
-  function autoLockEnabled() { try { var p = JSON.parse(localStorage.getItem('savely:prefs:v1') || '{}'); return p.autoLock !== false; } catch (e) { return true; } }
+  function autoLockEnabled() { try { var p = JSON.parse(localStorage.getItem('savely:prefs:v1') || '{}'); return p.autoLock === true; } catch (e) { return false; } }
   function resetIdle() {
     if (timer) { clearTimeout(timer); timer = null; }
     if (document.getElementById('authScreen')) return;

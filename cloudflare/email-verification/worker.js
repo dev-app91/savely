@@ -44,6 +44,10 @@ function corsHeaders(origin, env) {
   const headers = {
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
     'Vary': 'Origin'
   };
   if (ok) {
@@ -414,6 +418,154 @@ export class OtpGate {
   }
 }
 
+
+/* ---------- SAVELY 1.2 : comptes serveur, rôle admin et assistant IA sécurisé ---------- */
+const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
+const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
+let googleJwksCache = null;
+let googleJwksCacheUntil = 0;
+const DEFAULT_GOOGLE_CLIENT_ID = '106553956966-i7gqsjc5s69joust7eb0u2j0c313devh.apps.googleusercontent.com';
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return out;
+}
+
+async function pbkdf2Hex(password, saltHex, iterations) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: hexToBytes(saltHex), iterations: iterations || 100000, hash: 'SHA-256' }, key, 256);
+  return toHex(new Uint8Array(bits));
+}
+
+function adminEmail(env) { return normEmail(env && env.ADMIN_EMAIL); }
+
+async function accountKey(email) { return 'acct:' + await sha256Hex(normEmail(email)); }
+
+async function getAccount(env, email) { return kvGetJson(env.OTP_KV, await accountKey(email)); }
+
+async function putAccount(env, acc) {
+  acc.email = normEmail(acc.email);
+  acc.updatedAt = Date.now();
+  await env.OTP_KV.put(await accountKey(acc.email), JSON.stringify(acc));
+}
+
+function publicAccount(acc) {
+  return { email: acc.email, name: acc.name || '', role: acc.role || 'user', provider: acc.provider || 'password', emailVerified: !!acc.emailVerified, createdAt: acc.createdAt || 0 };
+}
+
+async function createSession(env, email, role) {
+  const token = randomHex(32);
+  const ttl = role === 'admin' ? 7 * 86400 : 14 * 86400;
+  await kvPutJson(env.OTP_KV, 'sess:' + await sha256Hex(token), { email: normEmail(email), role: role || 'user', exp: Date.now() + ttl * 1000 }, ttl);
+  return token;
+}
+
+async function sessionFromRequest(env, request) {
+  const auth = request.headers.get('Authorization') || '';
+  const m = auth.match(/^Bearer\s+([a-f0-9]{64})$/i);
+  if (!m) return null;
+  const rec = await kvGetJson(env.OTP_KV, 'sess:' + await sha256Hex(m[1]));
+  if (!rec || !rec.email || !rec.exp || rec.exp < Date.now()) return null;
+  return rec;
+}
+
+async function adminSessionFromRequest(env, request) {
+  const sess = await sessionFromRequest(env, request);
+  if (!sess || !sess.email) return null;
+  const email = normEmail(sess.email);
+  const admin = adminEmail(env);
+  if (!admin || email !== admin || sess.role !== 'admin') return null;
+  const acc = await getAccount(env, email);
+  if (!acc || acc.role !== 'admin' || accountRole(env, email) !== 'admin') return null;
+  return sess;
+}
+
+function base64UrlBytes(value) {
+  const s = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(s)) throw new Error('Jeton Google invalide.');
+  const padded = s + '='.repeat((4 - (s.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function getGoogleJwks(forceRefresh) {
+  const now = Date.now();
+  if (!forceRefresh && googleJwksCache && googleJwksCacheUntil > now) return googleJwksCache;
+  const res = await fetch(GOOGLE_JWKS_URL, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error('Clés de signature Google indisponibles.');
+  const data = await res.json();
+  if (!data || !Array.isArray(data.keys)) throw new Error('Clés de signature Google invalides.');
+  googleJwksCache = data.keys;
+  googleJwksCacheUntil = now + 3600 * 1000;
+  return googleJwksCache;
+}
+
+async function verifyGoogleCredential(env, credential) {
+  if (!credential || typeof credential !== 'string' || credential.length > 4096) throw new Error('Jeton Google manquant.');
+  const parts = credential.split('.');
+  if (parts.length !== 3) throw new Error('Jeton Google invalide.');
+  let header, payload;
+  try {
+    header = JSON.parse(new TextDecoder().decode(base64UrlBytes(parts[0])));
+    payload = JSON.parse(new TextDecoder().decode(base64UrlBytes(parts[1])));
+  } catch (e) { throw new Error('Jeton Google invalide.'); }
+  if (!header || header.alg !== 'RS256' || !header.kid) throw new Error('Algorithme du jeton Google invalide.');
+  let keys = await getGoogleJwks(false);
+  let jwk = keys.find(function (k) { return k && k.kid === header.kid; });
+  if (!jwk) { keys = await getGoogleJwks(true); jwk = keys.find(function (k) { return k && k.kid === header.kid; }); }
+  if (!jwk || jwk.kty !== 'RSA') throw new Error('Clé de signature Google introuvable.');
+  let validSignature = false;
+  try {
+    const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    validSignature = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, base64UrlBytes(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
+  } catch (e) { validSignature = false; }
+  if (!validSignature) throw new Error('Signature du jeton Google invalide.');
+  if (!payload || typeof payload !== 'object') throw new Error('Contenu du jeton Google invalide.');
+  if (GOOGLE_ISSUERS.indexOf(String(payload.iss || '')) < 0) throw new Error('Émetteur du jeton Google invalide.');
+  const aud = String(env.GOOGLE_CLIENT_ID || DEFAULT_GOOGLE_CLIENT_ID);
+  if (payload.aud !== aud) throw new Error('Ce jeton Google ne correspond pas à SAVELY.');
+  const now = Math.floor(Date.now() / 1000);
+  const exp = Number(payload.exp);
+  if (!Number.isFinite(exp) || exp <= now) throw new Error('Jeton Google expiré.');
+  if (payload.nbf != null && Number(payload.nbf) > now + 60) throw new Error('Jeton Google pas encore valide.');
+  if (payload.iat != null && Number(payload.iat) > now + 300) throw new Error('Date d’émission du jeton Google invalide.');
+  if (payload.email_verified !== true && payload.email_verified !== 'true') throw new Error('Ton adresse Google n’est pas vérifiée.');
+  const email = normEmail(payload.email);
+  if (!validEmail(email)) throw new Error('Adresse Google invalide.');
+  const sub = String(payload.sub || '').trim();
+  if (!sub) throw new Error('Identifiant Google manquant.');
+  return { sub: sub, email: email, name: String(payload.given_name || payload.name || '').trim().slice(0, 60), picture: typeof payload.picture === 'string' ? payload.picture.slice(0, 500) : '' };
+}
+
+
+const SYNC_MAX_SUBS = 500;
+const SYNC_MAX_BYTES = 180000;
+function cleanSubForSync(sub) {
+  if (!sub || typeof sub !== 'object') return null;
+  const name = String(sub.name == null ? '' : sub.name).trim().slice(0, 80);
+  if (!name) return null;
+  const out = {
+    id: String(sub.id || '').slice(0, 80),
+    name: name,
+    amount: Math.max(0, Math.min(1000000, Number(sub.amount) || 0)),
+    frequency: sub.frequency === 'yearly' ? 'yearly' : 'monthly',
+    category: String(sub.category || 'Autre').trim().slice(0, 40) || 'Autre',
+    nextDate: /^\d{4}-\d{2}-\d{2}$/.test(String(sub.nextDate || '')) ? String(sub.nextDate) : '',
+    status: ['active', 'paused', 'cancelled'].indexOf(sub.status) >= 0 ? sub.status : 'active',
+    lastUsed: /^\d{4}-\d{2}-\d{2}$/.test(String(sub.lastUsed || '')) ? String(sub.lastUsed) : '',
+    note: String(sub.note || '').trim().slice(0, 200)
+  };
+  return out;
+}
+
+function accountRole(env, email) {
+  const admin = adminEmail(env);
+  return admin && normEmail(email) === admin ? 'admin' : 'user';
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -425,22 +577,226 @@ export default {
       return jsonResponse({ ok: false, error: 'origin_not_allowed', message: 'Origine non autorisée.' }, 403, { 'Cache-Control': 'no-store', 'Vary': 'Origin' });
     }
 
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: headers });
+    if (url.pathname === '/health' && request.method === 'GET') {
+      return jsonResponse({ ok: true, service: 'savely-email-verification', version: '1.6.0' }, 200, headers);
     }
 
-    if (url.pathname === '/health' && request.method === 'GET') {
-      return jsonResponse({ ok: true, service: 'savely-email-verification', version: '1.1.0' }, 200, headers);
+    if (!origin || !cors.allowed) {
+      return fail('origin_required', 'Origine non autorisée.', 403, { 'Cache-Control': 'no-store', 'Vary': 'Origin' });
+    }
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: headers });
     }
 
     if (request.method !== 'POST') {
       return fail('method_not_allowed', 'Méthode non autorisée.', 405, headers);
     }
 
+    const contentType = request.headers.get('Content-Type') || '';
+    if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
+      return fail('invalid_content_type', 'Requête invalide.', 415, headers);
+    }
+
     const problem = configProblem(env);
     if (problem) {
       console.error('SAVELY Worker configuration:', problem);
       return fail('server_config', 'Le service de vérification est momentanément indisponible.', 500, headers);
+    }
+
+
+    /* ---------- Comptes serveur sécurisés ---------- */
+    if (url.pathname === '/account/register') {
+      const body = await readJsonBody(request);
+      if (!body) return fail('invalid_json', 'Requête invalide.', 400, headers);
+      const email = normEmail(body.email);
+      if (!validEmail(email)) return fail('invalid_email', 'Saisis une adresse e-mail valide.', 400, headers);
+      const nameCheck = validateName(body.name || email.split('@')[0]);
+      if (!nameCheck.ok) return fail(nameCheck.error, nameCheck.message, 400, headers);
+      const password = String(body.password || '');
+      if (password.length < 10 || password.length > 200) return fail('weak_password', 'Choisis un mot de passe de 10 caractères minimum.', 400, headers);
+      const existing = await getAccount(env, email);
+      if (existing) return fail('email_taken', 'Un compte existe déjà avec cette adresse. Connecte-toi.', 409, headers);
+      if (email !== adminEmail(env)) {
+        const proof = await verifyToken(env, body.proofToken);
+        const expectedSub = (await sha256Hex(email)).slice(0, 32);
+        if (!proof || proof.sub !== expectedSub) return fail('email_not_verified', 'Vérifie ton adresse e-mail avant de créer le compte.', 403, headers);
+      }
+      const now = Date.now();
+      const salt = randomHex(16);
+      const hash = await pbkdf2Hex(password, salt, 180000);
+      const acc = { email: email, name: nameCheck.name, role: accountRole(env, email), provider: 'password', salt: salt, hash: hash, iterations: 180000, emailVerified: true, createdAt: now, lastLoginAt: now };
+      await putAccount(env, acc);
+      const token = await createSession(env, email, acc.role);
+      return jsonResponse({ ok: true, token: token, account: publicAccount(acc) }, 201, headers);
+    }
+
+    if (url.pathname === '/account/login') {
+      const body = await readJsonBody(request);
+      if (!body) return fail('invalid_json', 'Requête invalide.', 400, headers);
+      const email = normEmail(body.email);
+      const password = String(body.password || '');
+      if (!validEmail(email) || !password) return fail('invalid_credentials', 'Adresse e-mail ou mot de passe incorrect.', 401, headers);
+      const acc = await getAccount(env, email);
+      if (!acc || !acc.hash) return fail('invalid_credentials', 'Adresse e-mail ou mot de passe incorrect.', 401, headers);
+      const attemptKey = 'login:rl:' + (await sha256Hex(email + '|' + String(request.headers.get('CF-Connecting-IP') || ''))).slice(0, 32);
+      const block = rateBlocked(await kvGetJson(env.OTP_KV, attemptKey), 10);
+      if (block) return fail('rate_limited', 'Trop de tentatives. Réessaie dans quelques minutes.', 429, headers, { retryAfter: block });
+      const hash = await pbkdf2Hex(password, acc.salt, acc.iterations || 100000);
+      if (!timingSafeEqual(hash, acc.hash || '')) { await bumpRate(env.OTP_KV, attemptKey, 600); return fail('invalid_credentials', 'Adresse e-mail ou mot de passe incorrect.', 401, headers); }
+      if ((acc.iterations || 100000) < 180000) {
+        try { acc.hash = await pbkdf2Hex(password, acc.salt, 180000); acc.iterations = 180000; acc.rehashedAt = Date.now(); } catch (eRehash) {}
+      }
+      acc.lastLoginAt = Date.now();
+      await putAccount(env, acc);
+      const token = await createSession(env, email, acc.role);
+      return jsonResponse({ ok: true, token: token, account: publicAccount(acc) }, 200, headers);
+    }
+
+    if (url.pathname === '/account/google') {
+      const body = await readJsonBody(request);
+      if (!body) return fail('invalid_json', 'Requête invalide.', 400, headers);
+      let profile;
+      try { profile = await verifyGoogleCredential(env, body.credential); } catch (e) { return fail('google_token_invalid', e && e.message ? e.message : 'Connexion Google invalide.', 401, headers); }
+      let acc = await getAccount(env, profile.email);
+      const now = Date.now();
+      if (!acc) {
+        acc = { email: profile.email, name: profile.name || profile.email.split('@')[0], role: accountRole(env, profile.email), provider: 'google', googleSub: profile.sub, picture: profile.picture || '', emailVerified: true, createdAt: now, lastLoginAt: now };
+      } else {
+        acc.provider = 'google'; acc.googleSub = profile.sub; acc.emailVerified = true; acc.lastLoginAt = now;
+        if (profile.name && !acc.name) acc.name = profile.name;
+        acc.role = accountRole(env, acc.email);
+      }
+      await putAccount(env, acc);
+      const token = await createSession(env, acc.email, acc.role);
+      return jsonResponse({ ok: true, token: token, account: publicAccount(acc) }, 200, headers);
+    }
+
+    if (url.pathname === '/account/logout') {
+      const auth = request.headers.get('Authorization') || '';
+      const m = auth.match(/^Bearer\s+([a-f0-9]{64})$/i);
+      if (m) { try { await env.OTP_KV.delete('sess:' + await sha256Hex(m[1])); } catch (eDel) {} }
+      return jsonResponse({ ok: true }, 200, headers);
+    }
+
+    if (url.pathname === '/account/me') {
+      const sess = await sessionFromRequest(env, request);
+      if (!sess) return fail('unauthorized', 'Session serveur requise.', 401, headers);
+      const acc = await getAccount(env, sess.email);
+      if (!acc) return fail('account_not_found', 'Compte serveur introuvable.', 404, headers);
+      return jsonResponse({ ok: true, account: publicAccount(acc) }, 200, headers);
+    }
+
+
+    if (url.pathname === '/sync/subscriptions') {
+      const sess = await sessionFromRequest(env, request);
+      if (!sess) return fail('unauthorized', 'Connecte-toi avec ton compte serveur pour synchroniser tes abonnements.', 401, headers);
+      const key = 'subs:' + await sha256Hex(normEmail(sess.email));
+      const body = await readJsonBody(request);
+      if (!body) return fail('invalid_json', 'Requête invalide.', 400, headers);
+      if (body.action === 'load') {
+        const saved = await kvGetJson(env.OTP_KV, key);
+        return jsonResponse({ ok: true, subscriptions: (saved && Array.isArray(saved.subscriptions)) ? saved.subscriptions : [], updatedAt: saved && saved.updatedAt || 0 }, 200, headers);
+      }
+      if (body.action === 'save') {
+        if (!Array.isArray(body.subscriptions)) return fail('invalid_subscriptions', 'Liste d’abonnements invalide.', 400, headers);
+        if (body.subscriptions.length > SYNC_MAX_SUBS) return fail('too_many_subscriptions', 'Trop d’abonnements à synchroniser.', 413, headers);
+        const list = [];
+        for (let i = 0; i < body.subscriptions.length; i++) { const c = cleanSubForSync(body.subscriptions[i]); if (c) list.push(c); }
+        const payload = JSON.stringify({ subscriptions: list, updatedAt: Date.now(), owner: await sha256Hex(normEmail(sess.email)) });
+        if (payload.length > SYNC_MAX_BYTES) return fail('sync_too_large', 'La liste d’abonnements est trop volumineuse à synchroniser.', 413, headers);
+        await env.OTP_KV.put(key, payload);
+        return jsonResponse({ ok: true, count: list.length, updatedAt: JSON.parse(payload).updatedAt }, 200, headers);
+      }
+      return fail('invalid_action', 'Action de synchronisation inconnue.', 400, headers);
+    }
+
+    if (url.pathname === '/admin/stats') {
+      const sess = await adminSessionFromRequest(env, request);
+      if (!sess) return fail('forbidden', 'Accès administrateur requis.', 403, headers);
+      let accounts = 0, admins = 0, syncedAccounts = 0;
+      let cursor;
+      for (let page = 0; page < 5; page++) {
+        const listed = await env.OTP_KV.list({ prefix: 'acct:', cursor: cursor });
+        const keys = (listed && listed.keys) || [];
+        for (let i = 0; i < keys.length; i++) { const a = await kvGetJson(env.OTP_KV, keys[i].name); if (a) { accounts += 1; if (a.role === 'admin') admins += 1; } }
+        if (!listed || listed.list_complete || !listed.cursor) break; cursor = listed.cursor;
+      }
+      cursor = undefined;
+      for (let page = 0; page < 5; page++) {
+        const listed = await env.OTP_KV.list({ prefix: 'subs:', cursor: cursor });
+        if (listed && listed.keys) syncedAccounts += listed.keys.length;
+        if (!listed || listed.list_complete || !listed.cursor) break; cursor = listed.cursor;
+      }
+      return jsonResponse({ ok: true, stats: { accounts: accounts, admins: admins, syncedAccounts: syncedAccounts } }, 200, headers);
+    }
+
+    if (url.pathname === '/admin/users') {
+      const sess = await adminSessionFromRequest(env, request);
+      if (!sess) return fail('forbidden', 'Accès administrateur requis.', 403, headers);
+      const users = [];
+      let cursor;
+      for (let page = 0; page < 5; page++) {
+        const listed = await env.OTP_KV.list({ prefix: 'acct:', cursor: cursor });
+        const keys = (listed && listed.keys) || [];
+        for (let i = 0; i < keys.length; i++) { const a = await kvGetJson(env.OTP_KV, keys[i].name); if (a) users.push(publicAccount(a)); }
+        if (!listed || listed.list_complete || !listed.cursor) break;
+        cursor = listed.cursor;
+      }
+      users.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
+      return jsonResponse({ ok: true, users: users, count: users.length }, 200, headers);
+    }
+
+    /* ---------- Assistant IA sécurisé : Workers AI, aucune clé dans le navigateur ---------- */
+    if (url.pathname === '/ai/chat') {
+      const sess = await sessionFromRequest(env, request);
+      if (!sess || !sess.email) return fail('unauthorized', 'Connecte-toi pour utiliser l’assistant IA.', 401, headers);
+      const body = await readJsonBody(request);
+      if (!body || !Array.isArray(body.messages)) return fail('invalid_json', 'Message invalide.', 400, headers);
+      if (!env.AI || typeof env.AI.run !== 'function') return fail('ai_unavailable', 'L’assistant IA n’est pas configuré sur le serveur.', 503, headers);
+      const maxMessage = envInt(env, 'AI_MAX_MESSAGE_CHARS', 2000);
+      const dailyLimit = envInt(env, 'AI_DAILY_LIMIT', 50);
+      const day = new Date().toISOString().slice(0, 10);
+      const userHash = (await sha256Hex(normEmail(sess.email))).slice(0, 32);
+      const dailyKey = 'ai:day:' + userHash + ':' + day;
+      const dailyRec = await kvGetJson(env.OTP_KV, dailyKey);
+      const dailyBlocked = rateBlocked(dailyRec, dailyLimit);
+      if (dailyBlocked) return fail('daily_limit', 'Tu as atteint ta limite quotidienne de messages pour l’assistant.', 429, headers, { retryAfter: dailyBlocked });
+      const ipKey = 'ai:rl:' + (await sha256Hex(String(request.headers.get('CF-Connecting-IP') || 'unknown'))).slice(0, 24);
+      const ipRec = await kvGetJson(env.OTP_KV, ipKey);
+      const ipBlocked = rateBlocked(ipRec, 120);
+      if (ipBlocked) return fail('rate_limited', 'Trop de messages envoyés. Réessaie dans un instant.', 429, headers, { retryAfter: ipBlocked });
+      const msgs = [];
+      let total = 0;
+      const clean = body.messages.slice(-12);
+      for (let i = 0; i < clean.length; i++) {
+        const m = clean[i];
+        if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+        const rawContent = String(m.content == null ? '' : m.content).trim();
+        if (rawContent.length > maxMessage) return fail('message_too_long', 'Message trop long (' + maxMessage + ' caractères maximum).', 400, headers);
+        if (!rawContent) continue;
+        total += rawContent.length;
+        if (total > 8000) return fail('message_too_long', 'Conversation trop longue pour l’assistant.', 400, headers);
+        msgs.push({ role: m.role, content: rawContent });
+      }
+      if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return fail('invalid_message', 'Écris un message pour l’assistant.', 400, headers);
+      await bumpRate(env.OTP_KV, dailyKey, 86400);
+      await bumpRate(env.OTP_KV, ipKey, 3600);
+      const system = 'Tu es l’assistant d’aide de SAVELY, application française de suivi des abonnements, achats, documents, garanties et retours. Réponds en français, clairement et brièvement. Tu peux donner des conseils pratiques sur la gestion du budget, des abonnements, des garanties et des retours. Tu ne demandes jamais de mot de passe, de numéro de carte bancaire ni de secret. Tu précises que tu n’as pas accès aux données locales de l’utilisateur et que tu ne peux pas modifier son compte.';
+      try {
+        const model = String(env.AI_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast');
+        const result = await env.AI.run(model, { messages: [{ role: 'system', content: system }].concat(msgs), max_tokens: 600, temperature: 0.4 });
+        let answer = '';
+        if (typeof result === 'string') answer = result;
+        else if (result && typeof result.response === 'string') answer = result.response;
+        else if (result && Array.isArray(result.choices) && result.choices[0]) answer = String((result.choices[0].message && result.choices[0].message.content) || result.choices[0].text || '');
+        answer = answer.trim();
+        if (!answer) return fail('ai_empty', 'L’assistant n’a pas renvoyé de réponse. Réessaie.', 502, headers);
+        return jsonResponse({ ok: true, answer: answer, authenticated: true }, 200, headers);
+      } catch (e) {
+        console.error('SAVELY AI error', e && e.message);
+        return fail('ai_unavailable', 'L’assistant est momentanément indisponible. Réessaie dans un instant.', 503, headers);
+      }
     }
 
     if (url.pathname === '/send-code') {

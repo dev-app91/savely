@@ -1,5 +1,31 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import worker, { OtpGate } from './worker.js';
+
+const testRsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const testGoogleJwk = testRsa.publicKey.export({ format: 'jwk' });
+testGoogleJwk.kid = 'test-google-key-1';
+testGoogleJwk.alg = 'RS256';
+testGoogleJwk.use = 'sig';
+const testGoogleJwks = { keys: [testGoogleJwk] };
+function b64urlJson(obj) { return Buffer.from(JSON.stringify(obj)).toString('base64url'); }
+function makeGoogleToken(overrides = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = { alg: 'RS256', typ: 'JWT', kid: 'test-google-key-1' };
+  const payload = Object.assign({
+    iss: 'https://accounts.google.com',
+    aud: 'test-google-client-id.apps.googleusercontent.com',
+    sub: 'google-sub-default',
+    email: 'alice@example.fr',
+    email_verified: true,
+    given_name: 'Alice',
+    iat: now,
+    exp: now + 3600
+  }, overrides);
+  const data = b64urlJson(header) + '.' + b64urlJson(payload);
+  const signature = crypto.sign('RSA-SHA256', Buffer.from(data), testRsa.privateKey).toString('base64url');
+  return data + '.' + signature;
+}
 
 class MemKV {
   constructor() { this.map = new Map(); }
@@ -15,6 +41,11 @@ class MemKV {
     this.map.set(key, { value: String(value), expiresAt: ttl ? Date.now() + ttl * 1000 : 0 });
   }
   async delete(key) { this.map.delete(key); }
+  async list(opts = {}) {
+    const prefix = opts.prefix || '';
+    const keys = [...this.map.keys()].filter(k => k.startsWith(prefix)).sort().map(name => ({ name }));
+    return { keys, list_complete: true, cursor: null };
+  }
 }
 
 class MemStorage {
@@ -58,7 +89,9 @@ function makeEnv(overrides = {}) {
     MAX_GLOBAL_PER_DAY: '300',
     RATE_WINDOW: '600',
     MAX_ATTEMPTS: '5',
-    TOKEN_TTL: '300'
+    TOKEN_TTL: '300',
+    ADMIN_EMAIL: 'admin@example.test',
+    GOOGLE_CLIENT_ID: 'test-google-client-id.apps.googleusercontent.com'
   }, overrides);
   doBinding.env = env;
   return env;
@@ -79,6 +112,9 @@ globalThis.fetch = async (url, init) => {
     calls.push(JSON.parse(init.body));
     if (mailShouldFail) return new Response('non-browser API disabled', { status: 403 });
     return new Response('OK', { status: 200 });
+  }
+  if (target.startsWith('https://www.googleapis.com/oauth2/v3/certs')) {
+    return new Response(JSON.stringify(testGoogleJwks), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
   if (target.startsWith('https://challenges.cloudflare.com/turnstile/v0/siteverify')) {
     const params = new URLSearchParams(String(init.body || ''));
@@ -125,11 +161,21 @@ function ok(cond, label) { assert.ok(cond, label); passed++; console.log('PASS',
 /* Santé, CORS, méthode */
 let r = await worker.fetch(new Request('https://verify.example/health', { headers: { Origin: 'https://dev-app91.github.io' } }), env, {});
 let d = await r.json();
-ok(r.status === 200 && d.ok && d.service === 'savely-email-verification' && d.version === '1.1.0', 'health 200');
+ok(r.status === 200 && d.ok && d.service === 'savely-email-verification' && d.version === '1.6.0', 'health 200');
 ok(r.headers.get('Access-Control-Allow-Origin') === 'https://dev-app91.github.io', 'CORS origine autorisée');
+ok(r.headers.get('X-Frame-Options') === 'DENY' && r.headers.get('Referrer-Policy') === 'no-referrer', 'en-têtes de sécurité');
 
 r = await worker.fetch(req('/send-code', { origin: 'https://evil.example', body: { email: 'a@b.fr' } }), env, {});
 ok(r.status === 403, 'origine refusée 403');
+
+r = await worker.fetch(req('/send-code', { origin: null, body: { email: 'a@b.fr' } }), env, {});
+ok(r.status === 403, 'origine absente refusée 403');
+
+r = await worker.fetch(req('/send-code', { body: { email: 'a@b.fr' }, headers: { 'Content-Type': 'text/plain' } }), env, {});
+ok(r.status === 415, 'type de contenu refusé 415');
+
+r = await call('/account/logout', { body: {}, headers: { Authorization: 'Bearer ' + 'a'.repeat(64) } });
+ok(r.status === 200 && r.data.ok === true, 'déconnexion serveur idempotente');
 
 r = await worker.fetch(req('/send-code', { method: 'OPTIONS' }), env, {});
 ok(r.status === 204 && r.headers.get('Access-Control-Allow-Methods').includes('POST'), 'preflight OPTIONS');
@@ -266,6 +312,91 @@ ok(res.status === 429 && res.data.error === 'daily_limit' && res.data.retryAfter
 ok(codeEntries(dailyEnv.OTP_DO).length === 2, 'limite globale : aucun code orphelin pour le 3e envoi');
 const dailyEntry = [...dailyEnv.OTP_DO.objects.values()].find(e => e.storage.map.has('daily'));
 ok(dailyEntry && dailyEntry.storage.map.get('daily').count === 2, 'compteur quotidien exact');
+
+/* Routes compte Google, déconnexion, synchronisation, admin et IA */
+const routeEnv = makeEnv({
+  OTP_KV: new MemKV(),
+  OTP_DO: new MemDO(),
+  AI_DAILY_LIMIT: '1',
+  AI: { run: async function () { return { response: 'Réponse test SAVELY' }; } }
+});
+routeEnv.OTP_DO.env = routeEnv;
+
+const aliceGoogle = makeGoogleToken({ email: 'alice@example.fr', sub: 'google-alice', given_name: 'Alice' });
+res = await call('/account/google', { body: { credential: aliceGoogle } }, routeEnv);
+ok(res.status === 200 && res.data && /^[a-f0-9]{64}$/.test(res.data.token || ''), 'Google valide : compte et session créés');
+let aliceToken = res.data && res.data.token;
+ok(res.data && res.data.account && res.data.account.email === 'alice@example.fr' && res.data.account.role === 'user', 'Google valide : profil public sans rôle admin');
+
+res = await call('/account/me', { body: {} }, routeEnv);
+ok(res.status === 401 && res.data.error === 'unauthorized', 'compte/me sans session → 401');
+res = await call('/account/me', { body: {}, headers: { Authorization: 'Bearer ' + aliceToken } }, routeEnv);
+ok(res.status === 200 && res.data.account.email === 'alice@example.fr', 'compte/me avec session → 200');
+
+const parts = aliceGoogle.split('.');
+const badSignature = parts[0] + '.' + parts[1] + '.' + (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1);
+res = await call('/account/google', { body: { credential: badSignature } }, routeEnv);
+ok(res.status === 401 && res.data.error === 'google_token_invalid', 'Google : signature invalide refusée');
+res = await call('/account/google', { body: { credential: makeGoogleToken({ aud: 'autre-client' }) } }, routeEnv);
+ok(res.status === 401, 'Google : mauvaise audience refusée');
+res = await call('/account/google', { body: { credential: makeGoogleToken({ iss: 'https://evil.example' }) } }, routeEnv);
+ok(res.status === 401, 'Google : mauvais émetteur refusé');
+res = await call('/account/google', { body: { credential: makeGoogleToken({ exp: Math.floor(Date.now() / 1000) - 10 }) } }, routeEnv);
+ok(res.status === 401, 'Google : jeton expiré refusé');
+res = await call('/account/google', { body: { credential: makeGoogleToken({ email_verified: false }) } }, routeEnv);
+ok(res.status === 401, 'Google : e-mail non vérifié refusé');
+
+res = await call('/account/logout', { body: {}, headers: { Authorization: 'Bearer ' + aliceToken } }, routeEnv);
+ok(res.status === 200 && res.data.ok === true, 'déconnexion : jeton révoqué');
+res = await call('/account/me', { body: {}, headers: { Authorization: 'Bearer ' + aliceToken } }, routeEnv);
+ok(res.status === 401, 'déconnexion : ancien jeton refusé');
+
+res = await call('/account/google', { body: { credential: aliceGoogle } }, routeEnv);
+aliceToken = res.data && res.data.token;
+const bobToken = (await call('/account/google', { body: { credential: makeGoogleToken({ email: 'bob@example.fr', sub: 'google-bob', given_name: 'Bob' }) } }, routeEnv)).data.token;
+
+res = await call('/sync/subscriptions', { body: { action: 'load' } }, routeEnv);
+ok(res.status === 401 && res.data.error === 'unauthorized', 'sync sans session → 401');
+res = await call('/sync/subscriptions', { body: { action: 'save', subscriptions: [{ id: 'sub-1', name: 'Netflix', amount: 12.99, frequency: 'monthly', nextDate: '2027-02-01', status: 'active', category: 'Streaming' }] }, headers: { Authorization: 'Bearer ' + aliceToken } }, routeEnv);
+ok(res.status === 200 && res.data.count === 1, 'sync : Alice enregistre son abonnement');
+res = await call('/sync/subscriptions', { body: { action: 'load' }, headers: { Authorization: 'Bearer ' + aliceToken } }, routeEnv);
+ok(res.status === 200 && res.data.subscriptions.length === 1 && res.data.subscriptions[0].name === 'Netflix', 'sync : Alice relit ses données');
+res = await call('/sync/subscriptions', { body: { action: 'load' }, headers: { Authorization: 'Bearer ' + bobToken } }, routeEnv);
+ok(res.status === 200 && res.data.subscriptions.length === 0, 'sync : Bob ne voit pas les données d’Alice');
+
+res = await call('/admin/stats', { body: {} }, routeEnv);
+ok(res.status === 403 && res.data.error === 'forbidden', 'admin/stats sans session → 403');
+res = await call('/admin/users', { body: {}, headers: { Authorization: 'Bearer ' + aliceToken } }, routeEnv);
+ok(res.status === 403 && res.data.error === 'forbidden', 'admin/users avec rôle utilisateur → 403');
+const adminGoogle = makeGoogleToken({ email: 'admin@example.test', sub: 'google-admin', given_name: 'Admin' });
+const adminLogin = await call('/account/google', { body: { credential: adminGoogle } }, routeEnv);
+ok(adminLogin.status === 200 && adminLogin.data.account.role === 'admin', 'Google admin : rôle admin calculé côté serveur');
+const adminToken = adminLogin.data.token;
+res = await call('/admin/stats', { body: {}, headers: { Authorization: 'Bearer ' + adminToken } }, routeEnv);
+ok(res.status === 200 && res.data.stats.accounts >= 3 && res.data.stats.admins >= 1, 'admin/stats avec admin → 200');
+res = await call('/admin/users', { body: {}, headers: { Authorization: 'Bearer ' + adminToken } }, routeEnv);
+ok(res.status === 200 && res.data.users.length >= 3 && res.data.users.every(u => !('hash' in u) && !('salt' in u)), 'admin/users avec admin → 200 sans secret');
+
+let adminAccountKey = null, adminAccount = null;
+for (const [key, rec] of routeEnv.OTP_KV.map.entries()) {
+  if (rec && rec.value && rec.value.includes('"email":"admin@example.test"')) {
+    adminAccountKey = key; adminAccount = JSON.parse(rec.value); break;
+  }
+}
+if (adminAccountKey && adminAccount) { adminAccount.role = 'user'; routeEnv.OTP_KV.map.set(adminAccountKey, { value: JSON.stringify(adminAccount), expiresAt: 0 }); }
+res = await call('/admin/stats', { body: {}, headers: { Authorization: 'Bearer ' + adminToken } }, routeEnv);
+ok(res.status === 403, 'admin : rôle revérifié à chaque requête');
+
+res = await call('/ai/chat', { body: { messages: [{ role: 'user', content: 'Bonjour' }] } }, routeEnv);
+ok(res.status === 401 && res.data.error === 'unauthorized', 'IA sans connexion → 401');
+res = await call('/ai/chat', { body: { messages: [{ role: 'user', content: 'x'.repeat(2001) }] }, headers: { Authorization: 'Bearer ' + bobToken } }, routeEnv);
+ok(res.status === 400 && res.data.error === 'message_too_long', 'IA : message trop long refusé');
+res = await call('/ai/chat', { body: { messages: [{ role: 'user', content: 'Bonjour' }] }, headers: { Authorization: 'Bearer ' + bobToken } }, routeEnv);
+ok(res.status === 200 && res.data.answer === 'Réponse test SAVELY' && res.data.authenticated === true, 'IA connectée : réponse acceptée');
+res = await call('/ai/chat', { body: { messages: [{ role: 'user', content: 'Encore' }] }, headers: { Authorization: 'Bearer ' + bobToken } }, routeEnv);
+ok(res.status === 429 && res.data.error === 'daily_limit', 'IA : limite quotidienne par utilisateur appliquée');
+res = await call('/ai/chat', { body: { messages: [{ role: 'user', content: 'Bonjour' }] }, headers: { Authorization: 'Bearer ' + aliceToken } }, routeEnv);
+ok(res.status === 200, 'IA : le quota d’un utilisateur n’affecte pas les autres');
 
 /* Nettoyage configuration */
 res = await worker.fetch(req('/send-code', { body: { email: 'x@y.fr', name: 'Xavier', turnstileToken: 'turnstile-ok' } }), Object.assign({}, env, { EMAILJS_PRIVATE_KEY: '' }), {}).then(async x => ({ status: x.status, data: await x.json() }));
