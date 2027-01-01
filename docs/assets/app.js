@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.8.3';
+  S.APP_VERSION = '4.8.4';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -4893,10 +4893,15 @@
 
   /* Identifiant client OAuth public (application Web) — vérifié par Google sur l’origine du site. */
   S.GOOGLE_CLIENT_ID = '106553956966-i7gqsjc5s69joust7eb0u2j0c313devh.apps.googleusercontent.com';
+  S.GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
   var GSI_SRC = 'https://accounts.google.com/gsi/client';
   var gsiPromise = null;
   var activeGoogleCallback = null;
   var gsiInitialized = false;
+  var gmailTokenClient = null;
+  var gmailTokenCache = null;
+  var gmailTokenExpiresAt = 0;
+  var gmailPending = null;
 
   S.googleConfigured = function () {
     return typeof S.GOOGLE_CLIENT_ID === 'string' && /\.apps\.googleusercontent\.com$/.test(S.GOOGLE_CLIENT_ID);
@@ -4931,6 +4936,62 @@
       document.head.appendChild(s);
     });
     return gsiPromise;
+  };
+
+  function gmailAuthError(code, message) { var e = new Error(message); e.code = 'gmail_' + code; return e; }
+  function settleGmail(err, resp) {
+    if (!gmailPending) return;
+    var p = gmailPending; gmailPending = null;
+    if (p.timer) clearTimeout(p.timer);
+    if (err) p.reject(err); else p.resolve(resp);
+  }
+  S.clearGmailToken = function () { gmailTokenCache = null; gmailTokenExpiresAt = 0; };
+  S.getGmailAccessToken = function (forcePrompt) {
+    if (!forcePrompt && gmailTokenCache && Date.now() < gmailTokenExpiresAt - 60000) return Promise.resolve({ access_token: gmailTokenCache, cached: true });
+    if (gmailPending) return gmailPending.promise;
+    return S.loadGoogleIdentity().then(function (google) {
+      if (!google || !google.accounts || !google.accounts.oauth2 || typeof google.accounts.oauth2.initTokenClient !== 'function') {
+        throw gmailAuthError('unavailable', 'La connexion Google n’est pas disponible dans ce navigateur. Ouvre SAVELY dans Safari ou Chrome puis réessaie.');
+      }
+      if (!gmailTokenClient) {
+        gmailTokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: S.GOOGLE_CLIENT_ID,
+          scope: S.GMAIL_SCOPE,
+          callback: function (resp) {
+            if (resp && resp.access_token) {
+              var granted = String(resp.scope || '');
+              var hasScope = !granted || granted.split(/\s+/).indexOf(S.GMAIL_SCOPE) >= 0;
+              if (!hasScope && google.accounts.oauth2.hasGrantedAllScopes) {
+                try { hasScope = google.accounts.oauth2.hasGrantedAllScopes(resp, S.GMAIL_SCOPE); } catch (eS) {}
+              }
+              if (!hasScope) { settleGmail(gmailAuthError('scope', 'L’accès à Gmail n’a pas été coché. Relance et laisse la case de lecture des e-mails autorisée.')); return; }
+              gmailTokenCache = resp.access_token;
+              gmailTokenExpiresAt = Date.now() + Math.max(60, Number(resp.expires_in) || 3300) * 1000;
+              settleGmail(null, resp); return;
+            }
+            var rcode = resp && (resp.error || resp.error_description) ? (resp.error || resp.error_description) : 'refus';
+            settleGmail(gmailAuthError(rcode, 'Autorisation Gmail refusée (' + rcode + '). Relance et accepte l’accès en lecture.'));
+          },
+          error_callback: function (err) {
+            var code = String((err && (err.type || err.error)) || 'unknown');
+            var msg = 'Autorisation Google interrompue (' + code + '). Réessaie.';
+            if (code === 'popup_closed' || code === 'popup_closed_by_user') msg = 'La fenêtre Google a été fermée avant la fin. Relance et va jusqu’à « Continuer ».';
+            else if (code === 'popup_failed_to_open') msg = 'Le navigateur a bloqué la fenêtre Google. Autorise les fenêtres pop-up pour SAVELY puis réessaie.';
+            else if (code === 'access_denied') msg = 'Tu as refusé l’accès à Gmail. Relance et accepte la lecture pour que SAVELY trouve tes factures.';
+            settleGmail(gmailAuthError(code, msg));
+          }
+        });
+      }
+      var p = {};
+      p.promise = new Promise(function (resolve, reject) { p.resolve = resolve; p.reject = reject; });
+      p.timer = setTimeout(function () {
+        if (gmailPending === p) settleGmail(gmailAuthError('timeout', 'Google n’a pas répondu à temps. Vérifie que la fenêtre Google n’est pas bloquée, puis réessaie.'));
+      }, 180000);
+      gmailPending = p;
+      try { gmailTokenClient.requestAccessToken({ prompt: forcePrompt ? 'consent' : '' }); }
+      catch (eR) { settleGmail(gmailAuthError('request', 'Impossible d’ouvrir l’autorisation Google. Vérifie ta connexion puis réessaie.')); }
+      return p.promise;
+    });
   };
 
   function b64urlDecode(input) {
@@ -5306,7 +5367,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.3', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.4', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5321,7 +5382,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.3', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.4', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -5488,7 +5549,7 @@
         '<p class="small muted" style="line-height:1.55;margin-bottom:10px">La lecture automatique de ta boîte mail reste <strong>désactivée sans ton accord</strong>. Dépose un fichier <strong>.eml</strong>, <strong>.txt</strong> ou <strong>.html</strong>, ou colle le texte d’un e-mail : l’analyse se lance automatiquement. Les factures détectées sont préremplies (nom, commerçant, montant, date, catégorie) et rien n’est ajouté avant ta confirmation.</p>' +
         '<div class="field"><label for="mailScanFile">Fichier e-mail <span class="opt">facultatif</span></label><input id="mailScanFile" class="input" type="file" accept=".eml,.txt,.html,.htm,message/rfc822,text/plain,text/html"></div>' +
         '<div class="field" style="margin-top:8px"><label for="mailScanText">Ou colle le texte de l’e-mail</label><textarea id="mailScanText" class="input" rows="3" placeholder="Colle ici l’e-mail de facture : l’analyse démarre automatiquement." style="min-height:76px"></textarea></div>' +
-        '<div class="action-row" style="margin-top:9px"><button type="button" id="mailScanBtn" class="btn btn-primary btn-sm">' + S.icon('search', 15) + ' Analyser le texte</button><button type="button" id="gmailConnectBtn" class="btn btn-soft btn-sm">' + S.icon('mail', 15) + ' Lire ma boîte Gmail</button></div><div id="gmStatus" class="small muted" style="margin-top:8px">Gmail : connexion avec ton autorisation Google (lecture seule). Apple/iCloud : Apple n’autorise pas un site à lire iCloud Mail ; sur iPhone, copie l’e-mail ou importe le fichier .eml ci-dessus.</div><div id="mailScanResults" class="small" style="margin-top:10px"></div></section>';
+        '<div class="action-row" style="margin-top:9px"><button type="button" id="mailScanBtn" class="btn btn-primary btn-sm">' + S.icon('search', 15) + ' Analyser le texte</button><button type="button" id="gmailConnectBtn" class="btn btn-soft btn-sm">' + S.icon('mail', 15) + ' Lire ma boîte Gmail</button></div><div id="gmProgress" class="gmail-progress" role="progressbar" aria-label="Progression du scan Gmail" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><div id="gmProgressBar" class="gmail-progress-bar"></div></div><div id="gmStatus" class="small muted" style="margin-top:8px">Gmail : connexion avec ton autorisation Google (lecture seule). Apple/iCloud : Apple n’autorise pas un site à lire iCloud Mail ; sur iPhone, copie l’e-mail ou importe le fichier .eml ci-dessus.</div><div id="mailScanResults" class="small" style="margin-top:10px"></div></section>';
       if (acc && acc.role === 'admin') {
         html += '<section class="panel admin-panel" id="adminSection" aria-label="Administration SAVELY" style="margin-top:14px">' +
           '<div class="admin-head">' +
@@ -5672,6 +5733,21 @@
       }
       if (mailBtn) mailBtn.addEventListener('click', function () { clearTimeout(mailTimer); analyzeMail(false); });
       var gmailBtn = view.querySelector('#gmailConnectBtn'), gmStatus = view.querySelector('#gmStatus');
+      var gmProgress = view.querySelector('#gmProgress'), gmProgressBar = view.querySelector('#gmProgressBar');
+      function setGmailProgress(pct, mode) {
+        if (!gmProgress || !gmProgressBar) return;
+        gmProgress.hidden = false;
+        gmProgress.classList.toggle('is-indeterminate', mode === 'indeterminate');
+        gmProgress.classList.toggle('is-done', mode === 'done');
+        if (mode === 'indeterminate') {
+          gmProgress.removeAttribute('aria-valuenow');
+          gmProgressBar.style.width = '';
+        } else {
+          var p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+          gmProgress.setAttribute('aria-valuenow', String(p));
+          gmProgressBar.style.width = p + '%';
+        }
+      }
       function gmailQpDecode(value, charset) {
         var raw;
         try { raw = new TextEncoder().encode(String(value || '')); } catch (e) { raw = null; }
@@ -5700,6 +5776,18 @@
           return out;
         } catch (e2) { return ''; }
       }
+      function gmailApiError(res, data) {
+        var raw = (data && data.error && data.error.message) || '';
+        var low = raw.toLowerCase();
+        var msg = raw || 'Accès Gmail refusé.';
+        if (res.status === 401) msg = 'Session Google expirée. Reconnexion nécessaire.';
+        else if (res.status === 403) {
+          if (/has not been used|disabled|not been enabled/.test(low)) msg = 'L’API Gmail n’est pas activée dans le projet Google Cloud (API et services → Bibliothèque → Gmail API).';
+          else if (/insufficient|scope|permission/.test(low)) msg = 'L’autorisation Gmail est insuffisante. Relance et coche l’accès en lecture.';
+          else msg = 'Google refuse l’accès à Gmail : ' + raw;
+        } else if (res.status === 429) msg = 'Gmail limite temporairement les requêtes. Réessaie dans une minute.';
+        var err = new Error(msg); err.gmailStatus = res.status; return err;
+      }
       S.readGmailInvoices = async function (accessToken, onProgress) {
         var h = { Authorization: 'Bearer ' + accessToken };
         async function gfetch(url, opts) {
@@ -5709,21 +5797,39 @@
           finally { if (timer) clearTimeout(timer); }
         }
         var queries = [
-          '(facture OR invoice OR receipt OR reçu OR "preuve d\'achat" OR "confirmation de commande" OR "order confirmation" OR "paiement confirmé" OR "payment received")',
-          '(abonnement OR subscription OR renouvellement OR renewal OR "prochain paiement" OR "recurring payment")',
-          '("votre commande" OR "your order" OR "commande n°" OR "order #" OR "votre achat" OR "your purchase")'
+          '(facture OR invoice OR receipt OR reçu OR "preuve d\'achat" OR "confirmation de commande" OR "order confirmation" OR "paiement confirmé" OR "payment received" OR "merci pour votre achat" OR "merci de votre confiance" OR prélèvement OR justificatif)',
+          '(abonnement OR subscription OR renouvellement OR renewal OR "prochain paiement" OR "recurring payment" OR "paiement de votre abonnement")',
+          '("votre commande" OR "your order" OR "commande n°" OR "order #" OR "votre achat" OR "your purchase" OR "confirmation d\'achat" OR "order confirmed")'
         ];
-        var stats = { queries: 0, listed: 0, scanned: 0, failed: 0, withoutAmount: 0, invoices: 0 };
-        var idSeen = {}, ids = [];
+        var stats = { queries: 0, listed: 0, scanned: 0, failed: 0, withoutAmount: 0, invoices: 0, email: '', perQuery: [] };
+        var pr = null;
+        try { pr = await gfetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', { headers: h }); } catch (ePr) {}
+        if (pr) {
+          var pdata = null; try { pdata = await pr.json(); } catch (ePd) {}
+          if (pr.status === 401) throw gmailApiError(pr, pdata);
+          if (pr.ok && pdata && pdata.emailAddress) stats.email = pdata.emailAddress;
+        }
+        var perQuery = [];
         for (var qi = 0; qi < queries.length; qi++) {
           var max = qi === 0 ? 50 : (qi === 1 ? 30 : 20);
           var lr;
-          try { lr = await gfetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=' + max + '&q=' + encodeURIComponent(queries[qi]), { headers: h }); }
+          try { lr = await gfetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=' + max + '&includeSpamTrash=true&q=' + encodeURIComponent(queries[qi]), { headers: h }); }
           catch (eQ) { if (qi === 0) throw new Error('Gmail met trop de temps à répondre. Vérifie ta connexion puis réessaie.'); continue; }
           var list = null; try { list = await lr.json(); } catch (eL) {}
-          if (!lr.ok) { if (qi === 0) throw new Error((list && list.error && list.error.message) || 'Accès Gmail refusé.'); continue; }
+          if (!lr.ok) { if (qi === 0) throw gmailApiError(lr, list); continue; }
           stats.queries++;
-          ((list && list.messages) || []).forEach(function (msg) { if (msg && msg.id && !idSeen[msg.id] && ids.length < 70) { idSeen[msg.id] = 1; ids.push(msg.id); } });
+          var arr = [];
+          ((list && list.messages) || []).forEach(function (msg) { if (msg && msg.id && arr.indexOf(msg.id) < 0) arr.push(msg.id); });
+          perQuery.push(arr);
+          stats.perQuery.push(arr.length);
+        }
+        var idSeen = {}, ids = [];
+        var maxLen = 0; perQuery.forEach(function (a) { if (a.length > maxLen) maxLen = a.length; });
+        for (var k = 0; k < maxLen && ids.length < 70; k++) {
+          for (var li = 0; li < perQuery.length && ids.length < 70; li++) {
+            var mid = perQuery[li][k];
+            if (mid && !idSeen[mid]) { idSeen[mid] = 1; ids.push(mid); }
+          }
         }
         stats.listed = ids.length;
         var total = ids.length, results = new Array(total), done = 0, cursor = 0;
@@ -5790,31 +5896,49 @@
         try { Object.defineProperty(out, 'stats', { value: stats, enumerable: false }); } catch (eS) { out.stats = stats; }
         return out;
       };
-      if (gmailBtn) gmailBtn.addEventListener('click', async function () {
-        if (!S.googleConfigured || !S.googleConfigured()) { S.toast('Connexion Google non configurée.', 'error'); return; }
-        gmailBtn.disabled = true; if (gmStatus) gmStatus.textContent = 'Ouverture de l’autorisation Google…';
+      async function runGmailScan() {
+        if (!gmailBtn || gmailBtn.getAttribute('data-busy') === '1') return;
+        gmailBtn.setAttribute('data-busy', '1'); gmailBtn.disabled = true;
+        setGmailProgress(0, 'indeterminate');
+        if (gmStatus) gmStatus.textContent = 'Connexion à Gmail… si Google demande une autorisation, va jusqu’à « Continuer ».';
         try {
-          var google = await S.loadGoogleIdentity();
-          if (!google || !google.accounts || !google.accounts.oauth2) throw new Error('Google OAuth indisponible.');
-          var token = await new Promise(function (resolve, reject) {
-            var client = google.accounts.oauth2.initTokenClient({ client_id: S.GOOGLE_CLIENT_ID, scope: 'https://www.googleapis.com/auth/gmail.readonly', callback: function (resp) { if (resp && resp.access_token) resolve(resp.access_token); else reject(new Error(resp && resp.error_description ? resp.error_description : 'Autorisation Gmail refusée.')); } });
-            try { client.requestAccessToken({ prompt: 'consent' }); } catch (e) { reject(e); }
-          });
-          if (gmStatus) gmStatus.textContent = 'Lecture des e-mails autorisée, analyse des factures en cours…';
-          var cands = await S.readGmailInvoices(token, function (done, total) {
-            if (gmStatus) gmStatus.textContent = 'Analyse Gmail en cours… ' + done + '/' + total + ' e-mail(s) vérifié(s).';
-          });
+          var cands = null;
+          for (var attempt = 0; attempt < 2; attempt++) {
+            var tokResp = await S.getGmailAccessToken(false);
+            var token = tokResp && tokResp.access_token;
+            if (!token) throw new Error('Autorisation Google vide. Réessaie.');
+            setGmailProgress(8, 'determinate');
+            if (gmStatus) gmStatus.textContent = 'Recherche des e-mails' + (tokResp.cached ? ' (session Google réutilisée)' : '') + '…';
+            try {
+              cands = await S.readGmailInvoices(token, function (done, total) {
+                var pct = total > 0 ? 8 + Math.round((done / total) * 92) : 100;
+                setGmailProgress(pct, 'determinate');
+                if (gmStatus) gmStatus.textContent = 'Analyse Gmail en cours… ' + done + '/' + total + ' e-mail(s) vérifié(s).';
+              });
+              break;
+            } catch (eR) {
+              if (eR && eR.gmailStatus === 401 && attempt === 0) { S.clearGmailToken(); setGmailProgress(0, 'indeterminate'); if (gmStatus) gmStatus.textContent = 'Session Google expirée, reconnexion automatique…'; continue; }
+              throw eR;
+            }
+          }
+          if (!cands) throw new Error('Aucune réponse de Gmail. Réessaie.');
+          setGmailProgress(100, 'done');
           var gst = cands.stats || {};
+          var who = gst.email ? ' (' + gst.email + ')' : '';
           if (cands.length) {
-            if (gmStatus) gmStatus.textContent = 'Gmail lu : ' + (gst.scanned || cands.length) + ' e-mail(s) analysé(s), ' + cands.length + ' facture(s) détectée(s). Vérifie puis ajoute en un clic.';
+            if (gmStatus) gmStatus.textContent = 'Gmail lu' + who + ' : ' + (gst.scanned || cands.length) + ' e-mail(s) analysé(s), ' + cands.length + ' facture(s) détectée(s). Vérifie puis ajoute en un clic.';
           } else {
-            if (gmStatus) gmStatus.textContent = 'Gmail lu : ' + (gst.scanned || 0) + ' e-mail(s) analysé(s)' + (gst.withoutAmount ? ' · ' + gst.withoutAmount + ' facture(s) sans montant lisible (pièce jointe ou image)' : '') + (gst.failed ? ' · ' + gst.failed + ' e-mail(s) illisible(s)' : '') + '. Aucune facture avec un montant détectée.';
+            if (gmStatus) gmStatus.textContent = 'Gmail lu' + who + ' : ' + (gst.scanned || 0) + ' e-mail(s) analysé(s)' + (gst.withoutAmount ? ' · ' + gst.withoutAmount + ' facture(s) sans montant lisible (pièce jointe ou image)' : '') + (gst.failed ? ' · ' + gst.failed + ' e-mail(s) illisible(s)' : '') + '. Aucune facture avec un montant détectée. Aucun abonnement trouvé, veuillez les mettre manuellement.';
           }
           renderInvoiceCandidates(cands, true);
-          if (!cands.length && mailOut) mailOut.textContent = 'Aucune facture avec un montant détectée dans ' + (gst.scanned || 0) + ' e-mail(s) analysé(s).' + (gst.withoutAmount ? ' ' + gst.withoutAmount + ' e-mail(s) de facture sans montant lisible dans le corps (souvent une pièce jointe ou une image).' : '') + ' Tu peux aussi importer le fichier .eml ou coller le texte d’une facture.';
-        } catch (err) { if (gmStatus) gmStatus.textContent = 'Lecture Gmail impossible : ' + (err && err.message ? err.message : 'autorisation ou API Gmail non activée.'); }
-        gmailBtn.disabled = false;
-      });
+          if (!cands.length && mailOut) mailOut.textContent = 'Aucun abonnement trouvé, veuillez les mettre manuellement. Aucune facture avec un montant détectée dans ' + (gst.scanned || 0) + ' e-mail(s) analysé(s)' + (gst.email ? ' du compte ' + gst.email : '') + '.' + (gst.withoutAmount ? ' ' + gst.withoutAmount + ' e-mail(s) de facture sans montant lisible dans le corps (souvent une pièce jointe ou une image).' : '') + ' Tu peux aussi importer le fichier .eml ou coller le texte d’une facture.';
+        } catch (err) {
+          if (gmProgress) gmProgress.hidden = true;
+          if (gmStatus) gmStatus.textContent = 'Lecture Gmail impossible : ' + (err && err.message ? err.message : 'autorisation ou API Gmail non activée.');
+        }
+        gmailBtn.removeAttribute('data-busy'); gmailBtn.disabled = false;
+      }
+      if (gmailBtn) gmailBtn.addEventListener('click', function () { runGmailScan(); });
       var adminLoad = view.querySelector('#adminLoad');
       if (adminLoad) adminLoad.addEventListener('click', async function () {
         var out = view.querySelector('#adminUsers'), statsOut = view.querySelector('#adminStats'); if (!out || !S.serverSession) return;
@@ -6936,7 +7060,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.8.3';
+  S.APP_VERSION = '4.8.4';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -7088,7 +7212,7 @@
 })(window.SAVELY = window.SAVELY || {});
 
 
-/* SAVELY 4.8.3 — panneau d’administration professionnel */
+/* SAVELY 4.8.4 — panneau d’administration professionnel */
 (function (S) {
   'use strict';
   var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };
