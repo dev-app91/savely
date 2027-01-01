@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.4.0';
+  S.APP_VERSION = '4.5.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5091,9 +5091,9 @@
       html += '<section class="panel" aria-label="Conversation avec l’assistant SAVELY"><div id="aiMessages" role="log" aria-live="polite" aria-label="Messages de l’assistant" style="display:flex;flex-direction:column;gap:10px;min-height:140px;margin-bottom:14px"><div class="small muted">Bonjour ! Je suis l’assistant d’aide SAVELY. Je ne vois pas tes données locales : décris simplement ta situation et je te réponds.</div></div>' +
         '<form id="aiForm" novalidate><div class="field"><label for="aiInput">Ton message</label><textarea id="aiInput" class="input" rows="3" maxlength="1500" placeholder="Ex. Comment repérer un abonnement que je n’utilise plus ?" style="min-height:86px;resize:vertical"></textarea></div><div class="action-row" style="margin-top:10px"><button type="submit" id="aiSend" class="btn btn-primary">' + S.icon('info', 16) + ' Envoyer</button><button type="button" id="aiClear" class="btn btn-ghost">Effacer</button></div></form>' +
         '<p class="tiny muted" style="margin-top:10px;line-height:1.55">Les réponses sont générées automatiquement et peuvent contenir des erreurs. Ne communique jamais de mot de passe, de numéro de carte bancaire ni de secret.</p></section>';
-      html += '<section class="panel" aria-label="Synchronisation des abonnements" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('repeat', 18) + ' Synchroniser mes abonnements</div></div>' +
-        '<p class="small muted" style="line-height:1.55;margin-bottom:10px">Avec ton accord, tes abonnements sont copiés dans ton compte serveur sécurisé (Cloudflare KV) pour être retrouvés sur tes autres appareils. Rien n’est synchronisé sans ton autorisation.</p>' +
-        '<div class="action-row"><button type="button" id="syncEnableBtn" class="btn btn-soft btn-sm">' + S.icon('lock', 15) + ' Activer la synchronisation</button><button type="button" id="syncNowBtn" class="btn btn-ghost btn-sm">' + S.icon('repeat', 15) + ' Synchroniser maintenant</button></div><div id="syncStatus" class="small muted" style="margin-top:9px"></div></section>';
+      html += '<section class="panel" aria-label="Synchronisation automatique" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('repeat', 18) + ' Synchronisation automatique</div></div>' +
+        '<p class="small muted" style="line-height:1.55;margin-bottom:10px">Tes abonnements, achats, garanties, retours, promotions, notifications et préférences sont synchronisés automatiquement avec ton compte serveur sécurisé (Cloudflare KV) et retrouvés sur tes autres appareils.</p>' +
+        '<div class="action-row"><button type="button" id="syncEnableBtn" class="btn btn-soft btn-sm" style="display:none" aria-hidden="true">Synchronisation automatique</button><button type="button" id="syncNowBtn" class="btn btn-ghost btn-sm">' + S.icon('repeat', 15) + ' Synchroniser maintenant</button></div><div id="syncStatus" class="small muted" style="margin-top:9px"></div></section>';
       html += '<section class="panel" aria-label="Factures par e-mail" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('file-text', 18) + ' Factures depuis mes e-mails</div></div>' +
         '<p class="small muted" style="line-height:1.55;margin-bottom:10px">La lecture automatique de ta boîte mail est <strong>désactivée</strong> : SAVELY ne lit jamais tes e-mails sans ton accord. Colle le texte d’un e-mail de facture ou choisis un fichier <strong>.eml</strong> / <strong>.txt</strong> ; les factures détectées te sont proposées et rien n’est ajouté avant ta confirmation.</p>' +
         '<div class="field"><label for="mailScanFile">Fichier e-mail <span class="opt">facultatif</span></label><input id="mailScanFile" class="input" type="file" accept=".eml,.txt,message/rfc822,text/plain"></div>' +
@@ -5165,24 +5165,17 @@
       if (clear) clear.addEventListener('click', function () { history = []; box.innerHTML = '<div class="small muted">Conversation effacée. Pose une nouvelle question.</div>'; input.focus(); });
       var syncEnableBtn = view.querySelector('#syncEnableBtn'), syncNowBtn = view.querySelector('#syncNowBtn'), syncStatus = view.querySelector('#syncStatus');
       function refreshSyncUI() {
-        if (!syncEnableBtn || !syncStatus) return;
-        var on = S.serverSyncEnabled();
-        syncEnableBtn.textContent = on ? 'Désactiver la synchronisation' : 'Activer la synchronisation';
-        if (!S.serverSession) syncStatus.textContent = 'Connecte-toi avec Google pour activer la synchronisation serveur.';
-        else syncStatus.textContent = on ? 'Synchronisation activée pour ' + (S.serverSession.email || 'ton compte') + ' — tes modifications d’abonnements sont envoyées automatiquement.' : 'Synchronisation désactivée — aucune donnée d’abonnement n’est envoyée au serveur.';
+        if (!syncStatus) return;
+        if (syncEnableBtn) { syncEnableBtn.style.display = 'none'; syncEnableBtn.setAttribute('aria-hidden', 'true'); }
+        var mail = (S.serverSession && S.serverSession.account && S.serverSession.account.email) || (S.serverSession && S.serverSession.email) || 'ton compte';
+        if (!S.serverSession) syncStatus.textContent = 'Connecte-toi avec Google pour activer la synchronisation automatique.';
+        else syncStatus.textContent = 'Synchronisation automatique activée pour ' + mail + ' — toutes tes données sont enregistrées et retrouvées sur tes appareils.';
       }
       refreshSyncUI();
-      if (syncEnableBtn) syncEnableBtn.addEventListener('click', async function () {
-        if (S.serverSyncEnabled()) { S.setServerSyncEnabled(false); refreshSyncUI(); S.toast('Synchronisation des abonnements désactivée.'); return; }
-        if (!S.serverSession) { S.toast('Connecte-toi avec Google pour activer la synchronisation.', 'error'); return; }
-        if (!window.confirm('Accepter la synchronisation de tes abonnements (nom, montant, fréquence, échéance, statut) avec ton compte serveur sécurisé ? Tu peux la désactiver à tout moment.')) return;
-        S.setServerSyncEnabled(true); refreshSyncUI();
-        try { await S.pushSubscriptionsToServer(); } catch (err) { S.toast(err.message || 'Synchronisation impossible.', 'error'); }
-      });
       if (syncNowBtn) syncNowBtn.addEventListener('click', async function () {
         if (!S.serverSession) { S.toast('Connecte-toi avec Google pour synchroniser.', 'error'); return; }
         syncNowBtn.disabled = true;
-        try { await S.pullSubscriptionsFromServer().then(function (remote) { var added = S.mergeServerSubscriptions(remote); return S.pushSubscriptionsToServer(true).then(function (d) { return { added: added, count: d.count }; }); }).then(function (r) { refreshSyncUI(); S.toast(r.count + ' abonnement' + (r.count > 1 ? 's' : '') + ' synchronisé' + (r.count > 1 ? 's' : '') + (r.added ? ' · ' + r.added + ' récupéré' + (r.added > 1 ? 's' : '') : '') + '.'); if (S.refresh) S.refresh(); }); } catch (err) { S.toast(err.message || 'Synchronisation impossible.', 'error'); }
+        try { await S.syncNow({ silent: true }); refreshSyncUI(); S.toast('Tout est synchronisé.'); if (S.refresh) S.refresh(false); } catch (err) { S.toast(err.message || 'Synchronisation impossible.', 'error'); }
         syncNowBtn.disabled = false;
       });
       var mailFile = view.querySelector('#mailScanFile'), mailText = view.querySelector('#mailScanText'), mailBtn = view.querySelector('#mailScanBtn'), mailOut = view.querySelector('#mailScanResults');
@@ -5269,51 +5262,280 @@
   };
 })(window.SAVELY = window.SAVELY || {});
 
-/* SAVELY 3.5 — synchronisation sécurisée des abonnements et factures par e-mail */
+/* SAVELY 4.5.0 — synchronisation automatique complète */
 (function (S) {
   'use strict';
-  var SYNC_KEY = 'savely:syncSubs:v1';
-  S.serverSyncEnabled = function () { try { return localStorage.getItem(SYNC_KEY) === '1'; } catch (e) { return false; } };
-  S.setServerSyncEnabled = function (on) { try { if (on) localStorage.setItem(SYNC_KEY, '1'); else localStorage.removeItem(SYNC_KEY); } catch (e) {} };
+  var META_PREFIX = 'savely:syncStateMeta:v1:';
+  var syncTimer = null;
+  var syncInFlight = null;
+  var applyingRemote = false;
+
+  S.serverSyncEnabled = function () { return !!(S.serverSession && S.serverSession.token); };
+  S.setServerSyncEnabled = function () {};
+
+  function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  function arr(v) { return Array.isArray(v) ? v : []; }
+  function same(a, b) { if (a === b) return true; if (!a || !b) return false; return JSON.stringify(a) === JSON.stringify(b); }
+  function itemTime(x) { return (x && Number(x.updatedAt)) || (x && Number(x.createdAt)) || 0; }
+  function hasContent(st) {
+    st = S.normalizeState(st);
+    return ['subscriptions', 'purchases', 'documents', 'warranties', 'returns', 'promos', 'notifications', 'trash'].some(function (k) { return arr(st[k]).length > 0; });
+  }
+  function statePayload(st) {
+    st = S.normalizeState(st || S.state || {});
+    return {
+      version: 2,
+      onboarded: !!st.onboarded,
+      profile: clone(st.profile || {}),
+      settings: clone(st.settings || {}),
+      subscriptions: clone(arr(st.subscriptions)),
+      purchases: clone(arr(st.purchases)),
+      documents: clone(arr(st.documents)),
+      warranties: clone(arr(st.warranties)),
+      returns: clone(arr(st.returns)),
+      promos: clone(arr(st.promos)),
+      notifications: clone(arr(st.notifications)),
+      notificationKeys: clone(arr(st.notificationKeys)),
+      trash: clone(arr(st.trash)),
+      createdAt: Number(st.createdAt) || Date.now()
+    };
+  }
+  function metaKey() {
+    var mail = (S.serverSession && S.serverSession.account && S.serverSession.account.email) || (S.serverSession && S.serverSession.email) || '';
+    var aid = S.account && S.account.id ? S.account.id : 'local';
+    return META_PREFIX + mail.toLowerCase() + ':' + aid;
+  }
+  function loadMeta() {
+    try { var o = JSON.parse(localStorage.getItem(metaKey()) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
+  }
+  function saveMeta(m) {
+    try { localStorage.setItem(metaKey(), JSON.stringify(m)); } catch (e) { try { delete m.baseState; localStorage.setItem(metaKey(), JSON.stringify(m)); } catch (e2) {} }
+  }
+  function mergeObject(localObj, remoteObj, baseObj) {
+    var l = localObj && typeof localObj === 'object' ? localObj : {};
+    var r = remoteObj && typeof remoteObj === 'object' ? remoteObj : {};
+    var b = baseObj && typeof baseObj === 'object' ? baseObj : null;
+    var out = {}, keys = {};
+    Object.keys(l).concat(Object.keys(r)).forEach(function (k) { keys[k] = 1; });
+    Object.keys(keys).forEach(function (k) {
+      var hasL = Object.prototype.hasOwnProperty.call(l, k), hasR = Object.prototype.hasOwnProperty.call(r, k);
+      var lv = l[k], rv = r[k];
+      if (!hasL) { out[k] = rv; return; }
+      if (!hasR) { out[k] = lv; return; }
+      if (!b) { out[k] = lv !== undefined && lv !== null && lv !== '' ? lv : rv; return; }
+      if (same(lv, b[k])) out[k] = rv; else out[k] = lv;
+    });
+    return out;
+  }
+  function mergeCollection(localArr, remoteArr, baseArr) {
+    var l = arr(localArr), r = arr(remoteArr), b = arr(baseArr);
+    var byL = {}, byR = {}, byB = {}, out = [], seen = {};
+    function map(list, target) { list.forEach(function (x) { if (x && x.id != null) target[String(x.id)] = x; }); }
+    map(l, byL); map(r, byR); map(b, byB);
+    function add(id, item) { if (!item || seen[id]) return; seen[id] = 1; out.push(clone(item)); }
+    l.forEach(function (item) {
+      if (!item) return;
+      if (item.id == null) { out.push(clone(item)); return; }
+      var id = String(item.id), lv = byL[id], rv = byR[id], bv = byB[id];
+      if (!rv) { if (!(bv && same(lv, bv))) add(id, lv); return; }
+      if (same(lv, rv)) { add(id, lv); return; }
+      if (bv && same(lv, bv)) { add(id, rv); return; }
+      if (bv && same(rv, bv)) { add(id, lv); return; }
+      add(id, itemTime(lv) >= itemTime(rv) ? lv : rv);
+    });
+    r.forEach(function (item) {
+      if (!item || item.id == null) { out.push(clone(item)); return; }
+      var id = String(item.id); if (seen[id]) return;
+      var lv = byL[id], rv = byR[id], bv = byB[id];
+      if (!lv && rv && !(bv && same(rv, bv))) add(id, rv);
+    });
+    return out;
+  }
+  function mergeStringList(localArr, remoteArr) {
+    var out = [], seen = {};
+    arr(localArr).concat(arr(remoteArr)).forEach(function (x) { var k = String(x); if (!seen[k]) { seen[k] = 1; out.push(x); } });
+    return out;
+  }
+  S.mergeStateSnapshots = function (localRaw, remoteRaw, baseRaw) {
+    var l = S.normalizeState(clone(localRaw || {})), r = S.normalizeState(clone(remoteRaw || {})), b = baseRaw ? S.normalizeState(clone(baseRaw)) : null;
+    var out = S.defaultState();
+    out.onboarded = !!(l.onboarded || r.onboarded);
+    out.profile = mergeObject(l.profile, r.profile, b && b.profile);
+    out.settings = mergeObject(l.settings, r.settings, b && b.settings);
+    ['subscriptions', 'purchases', 'documents', 'warranties', 'returns', 'promos', 'notifications', 'trash'].forEach(function (k) { out[k] = mergeCollection(l[k], r[k], b ? b[k] : []); });
+    out.notificationKeys = mergeStringList(l.notificationKeys, r.notificationKeys);
+    out.createdAt = Math.min(Number(l.createdAt) || Date.now(), Number(r.createdAt) || Date.now());
+    return S.normalizeState(out);
+  };
+
   S.subscriptionSyncPayload = function () {
-    return (S.state.subscriptions || []).map(function (sub) {
+    return arr(S.state && S.state.subscriptions).map(function (sub) {
       return { id: sub.id, name: sub.name, amount: sub.amount, frequency: sub.frequency, category: sub.category, nextDate: sub.nextDate, status: sub.status, lastUsed: sub.lastUsed, note: sub.note || '' };
     });
   };
-  S.pushSubscriptionsToServer = async function (silent) {
-    if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi d’abord avec Google pour activer la synchronisation serveur.');
-    var res = await fetch(S.VERIFY_ENDPOINT + '/sync/subscriptions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'save', subscriptions: S.subscriptionSyncPayload() }) });
-    var data = null; try { data = await res.json(); } catch (e) {}
-    if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'Synchronisation impossible.');
-    if (!silent) S.toast(data.count + ' abonnement' + (data.count > 1 ? 's' : '') + ' synchronisé' + (data.count > 1 ? 's' : '') + ' sur ton compte serveur.');
-    return data;
-  };
-  S.pullSubscriptionsFromServer = async function () {
-    if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi avec Google pour récupérer tes abonnements.');
-    var res = await fetch(S.VERIFY_ENDPOINT + '/sync/subscriptions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'load' }) });
+  function legacySubscriptions() {
+    return fetch(S.VERIFY_ENDPOINT + '/sync/subscriptions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'load' }) })
+      .then(function (res) { return res.json().catch(function () { return null; }).then(function (data) { return (res.ok && data && data.ok && Array.isArray(data.subscriptions)) ? data.subscriptions : []; }); })
+      .catch(function () { return []; });
+  }
+  S.pullStateFromServer = async function () {
+    if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi avec Google pour synchroniser tes données.');
+    var res = await fetch(S.VERIFY_ENDPOINT + '/sync/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'load' }) });
     var data = null; try { data = await res.json(); } catch (e) {}
     if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'Récupération impossible.');
-    return data.subscriptions || [];
+    return { state: data.state || null, updatedAt: Number(data.updatedAt) || 0 };
   };
-  S.mergeServerSubscriptions = function (remote) {
-    var existing = S.state.subscriptions || []; var changed = 0;
-    (remote || []).forEach(function (r) {
-      if (!r || !r.name) return;
-      var found = existing.some(function (x) { return (r.id && x.id === r.id) || (x.name.toLowerCase() === String(r.name).toLowerCase() && Number(x.amount) === Number(r.amount)); });
-      if (!found) { existing.push({ id: r.id || S.uid('sub'), name: String(r.name).slice(0, 80), amount: Math.max(0, Number(r.amount) || 0), frequency: r.frequency === 'yearly' ? 'yearly' : 'monthly', category: r.category || 'Autre', nextDate: /^\d{4}-\d{2}-\d{2}$/.test(r.nextDate || '') ? r.nextDate : '', status: r.status || 'active', lastUsed: r.lastUsed || '', note: r.note || 'Synchronisé depuis ton compte serveur', payments: [], createdAt: Date.now(), updatedAt: Date.now() }); changed += 1; }
-    });
-    if (changed) { S.state.subscriptions = existing; S.save(); }
-    return changed;
+  S.pushStateToServer = async function (opts) {
+    opts = opts || {};
+    if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi d’abord avec Google pour activer la synchronisation.');
+    var res = await fetch(S.VERIFY_ENDPOINT + '/sync/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'save', state: statePayload(opts.state || S.state), baseUpdatedAt: Number(opts.baseUpdatedAt) || 0 }) });
+    var data = null; try { data = await res.json(); } catch (e) {}
+    if (res.status === 409 || (data && data.error === 'conflict')) {
+      var err = new Error((data && data.message) || 'Les données ont changé sur un autre appareil.');
+      err.code = 'conflict'; err.remote = data && data.state ? data.state : null; err.updatedAt = Number(data && data.updatedAt) || 0;
+      throw err;
+    }
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'Synchronisation impossible.');
+    return data;
   };
-  var syncTimer = null;
+  S.pushSubscriptionsToServer = async function (silent) {
+    var r = await S.syncNow({ silent: true });
+    if (!silent) S.toast('Données synchronisées sur ton compte serveur.');
+    return { ok: true, count: arr(S.state && S.state.subscriptions).length, updatedAt: r && r.updatedAt || Date.now() };
+  };
+  S.pullSubscriptionsFromServer = async function () {
+    var r = await S.pullStateFromServer();
+    return r.state ? arr(r.state.subscriptions) : [];
+  };
+  S.mergeServerSubscriptions = function () { return 0; };
+
+  function applyStateToLocal(nextState) {
+    applyingRemote = true;
+    try {
+      S.state = S.normalizeState(clone(nextState));
+      if (typeof S.save === 'function') S.save();
+      try { if (typeof S.refresh === 'function') S.refresh(false); } catch (e) {}
+    } finally { applyingRemote = false; }
+  }
+  function setSyncedState(stamp) {
+    S.lastSyncAt = Number(stamp) || Date.now();
+    try {
+      var mail = (S.serverSession && S.serverSession.account && S.serverSession.account.email) || 'ton compte';
+      var el = document.getElementById('syncStatus');
+      if (el && S.serverSession) el.textContent = 'Synchronisation automatique activée pour ' + mail + ' — toutes tes données sont enregistrées et retrouvées sur tes appareils.';
+      var cs = document.getElementById('centerSyncStatus');
+      if (cs && S.serverSession) cs.textContent = 'Tout est synchronisé automatiquement pour ' + mail + '.';
+    } catch (e) {}
+  }
+  async function pushWithRetry(state, baseUpdatedAt, meta) {
+    var cur = state, base = Number(baseUpdatedAt) || 0;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      try { return await S.pushStateToServer({ state: cur, baseUpdatedAt: base }); }
+      catch (err) {
+        if (!err || err.code !== 'conflict') throw err;
+        if (!err.remote) { base = Number(err.updatedAt) || 0; continue; }
+        var merged = S.mergeStateSnapshots(cur, err.remote, meta.baseState || null);
+        cur = merged; base = Number(err.updatedAt) || 0;
+        meta.baseState = err.remote;
+        applyStateToLocal(cur);
+        cur.updatedAt = Date.now(); S.state.updatedAt = cur.updatedAt;
+        applyingRemote = true; try { if (typeof S.save === 'function') S.save(); } finally { applyingRemote = false; }
+      }
+    }
+    throw new Error('Synchronisation impossible pour le moment.');
+  }
+  async function runSync(opts) {
+    opts = opts || {};
+    if (!S.serverSession || !S.serverSession.token || !S.state) return { ok: false, reason: 'no_session' };
+    var meta = loadMeta();
+    var remote = await S.pullStateFromServer();
+    var localState = S.normalizeState(clone(S.state));
+    var localStamp = Number(S.state.updatedAt) || Number(meta.localUpdatedAt) || 0;
+    var remoteStamp = Number(remote.updatedAt) || 0;
+    if (!remote.state) {
+      if (!localStamp) { localStamp = Date.now(); S.state.updatedAt = localStamp; applyingRemote = true; try { S.save(); } finally { applyingRemote = false; } localState.updatedAt = localStamp; }
+      if (hasContent(S.state)) {
+        var legacy = await legacySubscriptions();
+        if (legacy.length) { var mergedLegacy = S.mergeStateSnapshots(localState, { subscriptions: legacy }, null); applyStateToLocal(mergedLegacy); localState = S.normalizeState(clone(S.state)); localState.updatedAt = localStamp; S.state.updatedAt = localStamp; }
+      }
+      var saved0 = await pushWithRetry(localState, 0, meta);
+      meta.localUpdatedAt = localStamp; meta.serverUpdatedAt = saved0.updatedAt; meta.baseState = statePayload(localState); saveMeta(meta); setSyncedState(saved0.updatedAt);
+      return { ok: true, direction: 'up', updatedAt: saved0.updatedAt };
+    }
+    if (!meta.serverUpdatedAt && !meta.baseState) {
+      var localContent = hasContent(localState), remoteContent = hasContent(remote.state);
+      if (!localContent && remoteContent) {
+        applyStateToLocal(remote.state); S.state.updatedAt = remoteStamp; applyingRemote = true; try { S.save(); } finally { applyingRemote = false; }
+        meta.localUpdatedAt = remoteStamp; meta.serverUpdatedAt = remoteStamp; meta.baseState = statePayload(remote.state); saveMeta(meta); setSyncedState(remoteStamp);
+        return { ok: true, direction: 'down', updatedAt: remoteStamp };
+      }
+      if (localContent && remoteContent) {
+        var mergedFirst = S.mergeStateSnapshots(localState, remote.state, null);
+        localStamp = Date.now(); mergedFirst.updatedAt = localStamp;
+        applyStateToLocal(mergedFirst); S.state.updatedAt = localStamp; applyingRemote = true; try { S.save(); } finally { applyingRemote = false; }
+        var savedFirst = await pushWithRetry(mergedFirst, remoteStamp, meta);
+        meta.localUpdatedAt = localStamp; meta.serverUpdatedAt = savedFirst.updatedAt; meta.baseState = statePayload(mergedFirst); saveMeta(meta); setSyncedState(savedFirst.updatedAt);
+        return { ok: true, direction: 'both', updatedAt: savedFirst.updatedAt };
+      }
+      if (localContent && !remoteContent) {
+        if (!localStamp) localStamp = Date.now();
+        S.state.updatedAt = localStamp; localState.updatedAt = localStamp; applyingRemote = true; try { S.save(); } finally { applyingRemote = false; }
+        var savedOnly = await pushWithRetry(localState, remoteStamp, meta);
+        meta.localUpdatedAt = localStamp; meta.serverUpdatedAt = savedOnly.updatedAt; meta.baseState = statePayload(localState); saveMeta(meta); setSyncedState(savedOnly.updatedAt);
+        return { ok: true, direction: 'up', updatedAt: savedOnly.updatedAt };
+      }
+      applyStateToLocal(remote.state); S.state.updatedAt = remoteStamp; applyingRemote = true; try { S.save(); } finally { applyingRemote = false; }
+      meta.localUpdatedAt = remoteStamp; meta.serverUpdatedAt = remoteStamp; meta.baseState = statePayload(remote.state); saveMeta(meta); setSyncedState(remoteStamp);
+      return { ok: true, direction: 'down', updatedAt: remoteStamp };
+    }
+    var localDirty = localStamp > Number(meta.localUpdatedAt || 0);
+    var remoteChanged = remoteStamp > Number(meta.serverUpdatedAt || 0);
+    if (!localDirty && remoteChanged) {
+      applyStateToLocal(remote.state); S.state.updatedAt = remoteStamp; applyingRemote = true; try { S.save(); } finally { applyingRemote = false; }
+      meta.localUpdatedAt = remoteStamp; meta.serverUpdatedAt = remoteStamp; meta.baseState = statePayload(remote.state); saveMeta(meta); setSyncedState(remoteStamp);
+      return { ok: true, direction: 'down', updatedAt: remoteStamp };
+    }
+    if (!localDirty && !remoteChanged) { setSyncedState(remoteStamp); return { ok: true, direction: 'none', updatedAt: remoteStamp }; }
+    if (localDirty && !remoteChanged) {
+      if (!localStamp) localStamp = Date.now();
+      localState.updatedAt = localStamp;
+      var savedUp = await pushWithRetry(localState, remoteStamp, meta);
+      meta.localUpdatedAt = localStamp; meta.serverUpdatedAt = savedUp.updatedAt; meta.baseState = statePayload(localState); saveMeta(meta); setSyncedState(savedUp.updatedAt);
+      return { ok: true, direction: 'up', updatedAt: savedUp.updatedAt };
+    }
+    var merged = S.mergeStateSnapshots(localState, remote.state, meta.baseState || null);
+    localStamp = Date.now(); merged.updatedAt = localStamp;
+    applyStateToLocal(merged); S.state.updatedAt = localStamp; applyingRemote = true; try { S.save(); } finally { applyingRemote = false; }
+    var savedBoth = await pushWithRetry(merged, remoteStamp, meta);
+    meta.localUpdatedAt = localStamp; meta.serverUpdatedAt = savedBoth.updatedAt; meta.baseState = statePayload(merged); saveMeta(meta); setSyncedState(savedBoth.updatedAt);
+    return { ok: true, direction: 'both', updatedAt: savedBoth.updatedAt };
+  }
+  S.syncNow = async function (opts) {
+    opts = opts || {};
+    if (syncInFlight) return syncInFlight;
+    syncInFlight = runSync(opts).then(function (r) { syncInFlight = null; return r; }).catch(function (err) { syncInFlight = null; throw err; });
+    return syncInFlight;
+  };
+  S.scheduleSync = function (delay) {
+    if (!S.serverSession || !S.serverSession.token) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () { S.syncNow({ silent: true }).catch(function () {}); }, typeof delay === 'number' ? delay : 700);
+  };
   var originalSave = S.save;
   S.save = function () {
+    if (!applyingRemote && S.state) S.state.updatedAt = Date.now();
     var ok = originalSave.apply(S, arguments);
-    if (ok && S.serverSyncEnabled() && S.serverSession && S.serverSession.token) {
-      clearTimeout(syncTimer); syncTimer = setTimeout(function () { S.pushSubscriptionsToServer(true).catch(function () {}); }, 1200);
-    }
+    if (ok && !applyingRemote && S.serverSession && S.serverSession.token) S.scheduleSync(700);
     return ok;
   };
+  if (!S._fullSyncBootHooked) {
+    S._fullSyncBootHooked = true;
+    setTimeout(function () { if (S.serverSession && S.state) S.scheduleSync(350); }, 1000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && S.serverSession && S.state) S.scheduleSync(120); });
+    window.addEventListener('online', function () { if (S.serverSession && S.state) S.scheduleSync(100); });
+    window.addEventListener('focus', function () { if (S.serverSession && S.state) S.scheduleSync(250); });
+    setInterval(function () { if (!document.hidden && S.serverSession && S.state) S.syncNow({ silent: true }).catch(function () {}); }, 15000);
+  }
 
   S.parseInvoiceEmail = function (text) {
     var raw = String(text || '').replace(/\r/g, '').trim(); if (!raw) return [];
@@ -5348,13 +5570,7 @@
   S.serverGoogleSync = async function (credential) {
     var r = await originalServerGoogleSync.call(S, credential);
     try {
-      if (S.serverSession && localStorage.getItem('savely:syncAsked:v1') !== '1') {
-        localStorage.setItem('savely:syncAsked:v1', '1');
-        if (window.confirm('Ton compte Google est connecté. Veux-tu synchroniser tes abonnements (nom, montant, fréquence, échéance) avec ton compte serveur sécurisé ? Tu pourras désactiver cette synchronisation à tout moment.')) {
-          S.setServerSyncEnabled(true);
-          await S.pushSubscriptionsToServer();
-        }
-      }
+      if (S.serverSession && typeof S.syncNow === 'function') { localStorage.removeItem('savely:syncAsked:v1'); await S.syncNow({ silent: true }); }
     } catch (e) {}
     return r;
   };
@@ -5532,7 +5748,7 @@
       return board('Assistant & compte', [
         tile('lock', 'Compte serveur', acc ? 'Connecté' : 'Non synchronisé', acc ? (acc.email || '') : 'Connexion Google requise'),
         tile('shield', 'Rôle', acc && acc.role === 'admin' ? 'Administrateur' : (acc ? 'Utilisateur' : '—'), acc && acc.role === 'admin' ? 'Accès administration' : 'Compte standard'),
-        tile('repeat', 'Synchronisation', syncOn ? 'Activée' : 'Désactivée', syncOn ? 'Abonnements copiés si tu le demandes' : 'Rien n’est envoyé sans ton accord'),
+        tile('repeat', 'Synchronisation', syncOn ? 'Automatique' : 'Inactive', syncOn ? 'Toutes tes données, en direct' : 'Connexion Google requise'),
         tile('sparkles', 'Assistant', 'Cloudflare Workers AI', 'Réponses générées côté serveur')
       ], [
         nav('aide-ia.html#aiMessages', 'info', 'Ouvrir la conversation'),
@@ -5628,10 +5844,9 @@
         try {
           await S.serverGoogleSync(credential);
           ov.remove();
-          if (S.serverSyncEnabled()) {
-            await S.pullSubscriptionsFromServer().then(function (remote) { S.mergeServerSubscriptions(remote); return S.pushSubscriptionsToServer(); });
-            if (S.refresh) S.refresh();
-          } else { S.toast('Compte Google relié. Synchronisation désactivée.'); }
+          try { await S.syncNow({ silent: true }); } catch (eSync) {}
+          if (S.refresh) S.refresh(false);
+          S.toast('Compte Google relié — synchronisation automatique activée.');
         } catch (err) { S.toast(err && err.message ? err.message : 'Connexion serveur impossible.', 'error'); }
       },
       onError: function (err) { S.toast(err && err.message ? err.message : 'Connexion Google impossible.', 'error'); }
@@ -5639,13 +5854,10 @@
   };
   window.SAVELY_SYNC_NOW = async function () {
     if (!S.serverSession) { S.openCenterSyncLogin(); return; }
-    if (!S.serverSyncEnabled()) {
-      if (!window.confirm('Accepter la synchronisation de tes abonnements avec ton compte serveur sécurisé ?')) return;
-      S.setServerSyncEnabled(true);
-    }
     try {
-      await S.pullSubscriptionsFromServer().then(function (remote) { S.mergeServerSubscriptions(remote); return S.pushSubscriptionsToServer(); });
-      if (S.refresh) S.refresh();
+      await S.syncNow({ silent: true });
+      if (S.refresh) S.refresh(false);
+      S.toast('Tout est synchronisé.');
     } catch (err) { S.toast(err && err.message ? err.message : 'Synchronisation impossible.', 'error'); }
   };
   S.enhanceGlobalUI = function () {
@@ -5692,7 +5904,7 @@
           btn.addEventListener('click', function () { window.location.href = 'aide-ia.html'; });
         } else {
           var mail = (S.serverSession.account && S.serverSession.account.email) || S.serverSession.email || 'ton compte';
-          status.textContent = syncOn ? 'Synchronisation active pour ' + mail + '.' : 'Synchronisation désactivée — rien n’est envoyé sans ton accord.';
+          status.textContent = 'Synchronisation automatique activée pour ' + mail + '.';
           btn.addEventListener('click', function () { window.SAVELY_SYNC_NOW(); });
         }
       }

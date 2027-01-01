@@ -234,10 +234,11 @@ async function sendEmailJS(env, email, name, code, ttlMinutes) {
   return true;
 }
 
-async function readJsonBody(request) {
+async function readJsonBody(request, maxLength) {
   let raw;
   try { raw = await request.text(); } catch (e) { return null; }
-  if (!raw || raw.length > 12000) return null;
+  const limit = Math.max(1000, Number(maxLength) || 12000);
+  if (!raw || raw.length > limit) return null;
   try {
     const obj = JSON.parse(raw);
     return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
@@ -543,6 +544,7 @@ async function verifyGoogleCredential(env, credential) {
 
 const SYNC_MAX_SUBS = 500;
 const SYNC_MAX_BYTES = 180000;
+const SYNC_STATE_MAX_BYTES = 900000;
 function cleanSubForSync(sub) {
   if (!sub || typeof sub !== 'object') return null;
   const name = String(sub.name == null ? '' : sub.name).trim().slice(0, 80);
@@ -578,7 +580,7 @@ export default {
     }
 
     if (url.pathname === '/health' && request.method === 'GET') {
-      return jsonResponse({ ok: true, service: 'savely-email-verification', version: '1.6.0' }, 200, headers);
+      return jsonResponse({ ok: true, service: 'savely-email-verification', version: '1.7.0' }, 200, headers);
     }
 
     if (!origin || !cors.allowed) {
@@ -687,6 +689,34 @@ export default {
       return jsonResponse({ ok: true, account: publicAccount(acc) }, 200, headers);
     }
 
+
+    if (url.pathname === '/sync/state') {
+      const sess = await sessionFromRequest(env, request);
+      if (!sess) return fail('unauthorized', 'Connecte-toi avec ton compte serveur pour synchroniser tes données.', 401, headers);
+      const owner = await sha256Hex(normEmail(sess.email));
+      const key = 'state:' + owner;
+      const body = await readJsonBody(request, 1000000);
+      if (!body) return fail('invalid_json', 'Requête de synchronisation invalide ou trop volumineuse.', 400, headers);
+      if (body.action === 'load') {
+        const saved = await kvGetJson(env.OTP_KV, key);
+        return jsonResponse({ ok: true, state: (saved && saved.state && typeof saved.state === 'object') ? saved.state : null, updatedAt: Number(saved && saved.updatedAt) || 0 }, 200, headers);
+      }
+      if (body.action === 'save') {
+        const state = body.state;
+        if (!state || typeof state !== 'object' || Array.isArray(state)) return fail('invalid_state', 'Données à synchroniser invalides.', 400, headers);
+        const existing = await kvGetJson(env.OTP_KV, key);
+        const baseUpdatedAt = Number(body.baseUpdatedAt) || 0;
+        if (existing && Number(existing.updatedAt || 0) > baseUpdatedAt) {
+          return jsonResponse({ ok: false, error: 'conflict', message: 'Les données ont changé sur un autre appareil.', state: existing.state || null, updatedAt: Number(existing.updatedAt) || 0 }, 409, headers);
+        }
+        const now = Math.max(Date.now(), (Number(existing && existing.updatedAt) || 0) + 1);
+        const payload = JSON.stringify({ state: state, updatedAt: now, owner: owner });
+        if (payload.length > SYNC_STATE_MAX_BYTES) return fail('sync_too_large', 'Tes données sont trop volumineuses à synchroniser.', 413, headers);
+        await env.OTP_KV.put(key, payload);
+        return jsonResponse({ ok: true, updatedAt: now }, 200, headers);
+      }
+      return fail('invalid_action', 'Action de synchronisation inconnue.', 400, headers);
+    }
 
     if (url.pathname === '/sync/subscriptions') {
       const sess = await sessionFromRequest(env, request);
