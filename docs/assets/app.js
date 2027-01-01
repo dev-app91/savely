@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '2.1.3';
+  S.APP_VERSION = '3.0.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -118,7 +118,10 @@
     'shield-check': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
     'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
     'circle-dot': '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
-    'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>'
+    'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+    'link': '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    'sparkles': '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/>',
+    'unlink': '<path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/><path d="M8 2v3"/><path d="M2 8h3"/><path d="M16 19v3"/><path d="M19 16h3"/>'
   };
 
   S.icon = function (name, size, stroke) {
@@ -718,7 +721,7 @@
 
   S.accountsList = function () {
     var list = readJSON(S.ACCOUNTS_KEY, []);
-    return Array.isArray(list) ? list.filter(function (a) { return a && a.id && a.email && a.salt && a.hash; }) : [];
+    return Array.isArray(list) ? list.filter(function (a) { return a && a.id && a.email && ((a.salt && a.hash) || a.googleSub); }) : [];
   };
   S.accountsSaveList = function (list) {
     try { localStorage.setItem(S.ACCOUNTS_KEY, JSON.stringify(list)); }
@@ -811,6 +814,7 @@
     S.activeStorageKey = key;
     S.state = state;
     try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: acc.id, startedAt: now, lastSeenAt: now })); } catch (e4) {}
+    try { if (typeof S.celebrate === 'function') S.celebrate(); } catch (e5) {}
     return acc;
   };
 
@@ -823,6 +827,7 @@
     var acc = list.filter(function (a) { return normEmail(a.email) === e; })[0];
     var generic = 'E-mail ou mot de passe incorrect.';
     if (!acc) throw new Error(generic);
+    if (!acc.hash) throw new Error('Ce compte utilise la connexion Google. Clique sur « Continuer avec Google » pour te connecter.');
     var hash = await derivePassword(password, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
     if (!sameHash(hash, acc.hash)) throw new Error(generic);
     acc.lastLoginAt = Date.now();
@@ -875,6 +880,7 @@
     if (list.some(function (a) { return a.id !== S.account.id && normEmail(a.email) === finalEmail; })) throw new Error('Cette adresse e-mail est déjà utilisée par un autre compte local.');
     var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
     if (!acc) throw new Error('Compte introuvable.');
+    if (acc.googleSub && finalEmail !== normEmail(acc.email)) throw new Error('L’adresse e-mail est gérée par ton compte Google.');
     acc.name = finalName;
     acc.email = finalEmail;
     acc.updatedAt = Date.now();
@@ -892,11 +898,13 @@
     var list = S.accountsList();
     var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
     if (!acc) throw new Error('Compte introuvable.');
-    var oldHash = await derivePassword(currentPwd, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
-    if (!sameHash(oldHash, acc.hash)) throw new Error('Le mot de passe actuel est incorrect.');
+    if (acc.hash) {
+      var oldHash = await derivePassword(currentPwd, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
+      if (!sameHash(oldHash, acc.hash)) throw new Error('Le mot de passe actuel est incorrect.');
+    }
     var salt = makeSalt();
     var hash = await derivePassword(newPwd, salt, PBKDF2_ITERATIONS);
-    if (sameHash(hash, acc.hash)) throw new Error('Choisis un mot de passe différent de l’actuel.');
+    if (acc.hash && sameHash(hash, acc.hash)) throw new Error('Choisis un mot de passe différent de l’actuel.');
     acc.salt = salt; acc.hash = hash; acc.iterations = PBKDF2_ITERATIONS; acc.passwordChangedAt = Date.now(); acc.updatedAt = Date.now();
     S.accountsSaveList(list);
     S.account = acc;
@@ -933,8 +941,12 @@
     var list = S.accountsList();
     var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
     if (!acc) throw new Error('Compte introuvable.');
-    var hash = await derivePassword(password, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
-    if (!sameHash(hash, acc.hash)) throw new Error('Mot de passe incorrect.');
+    if (acc.hash) {
+      var hash = await derivePassword(password, acc.salt, acc.iterations || PBKDF2_ITERATIONS);
+      if (!sameHash(hash, acc.hash)) throw new Error('Mot de passe incorrect.');
+    } else if (!acc.googleSub) {
+      throw new Error('Compte introuvable.');
+    }
     return S.accountsDeleteById(acc.id);
   };
 
@@ -1018,7 +1030,7 @@
             '<button type="button" role="tab" data-auth-tab="login">' + S.icon('log-in', 16) + ' Se connecter</button>' +
           '</div>' +
           '<div id="authPanel"></div>' +
-          '<div class="auth-footnote">' + S.icon('shield-check', 14) + '<span>Mot de passe protégé par hachage PBKDF2. Aucune donnée n’est envoyée à un serveur.</span></div>' +
+          '<div class="auth-footnote">' + S.icon('shield-check', 14) + '<span>Mot de passe protégé par PBKDF2, ou connexion Google : dans les deux cas, tes données SAVELY restent sur cet appareil.</span></div>' +
         '</section>' +
       '</div>';
     document.body.appendChild(el);
@@ -1027,6 +1039,27 @@
     var titleEl = el.querySelector('#authTitle');
     var subEl = el.querySelector('#authSub');
     var tabs = el.querySelectorAll('[data-auth-tab]');
+
+    function googleBlock() {
+      return '<div class="google-slot" id="googleSlot" aria-label="Connexion avec Google"></div>' +
+        '<div class="auth-divider">ou avec ton e-mail</div>';
+    }
+    function mountGoogle() {
+      var slot = panel.querySelector('#googleSlot');
+      if (!slot) return;
+      S.mountGoogleButton(slot, {
+        text: 'continue_with',
+        onProfile: function (profile) {
+          try {
+            var res = S.googleAccountFor(profile);
+            var who = res.acc.name ? ', ' + res.acc.name : '';
+            var msg = res.isNew ? ('Bienvenue' + who + ' ! Ton compte Google est connecté.') : (res.linked ? 'Compte Google associé. Bonjour' + who + ' !' : 'Bonjour' + who + ' !');
+            S.accountsAfterLogin(msg);
+          } catch (err) { S.toast(err && err.message ? err.message : 'Connexion Google impossible.', 'error'); }
+        },
+        onError: function (err) { console.warn('SAVELY Google', err && err.message); }
+      });
+    }
 
     function setTab(tab) {
       var tabsWrap = el.querySelector('.auth-tabs'); if (tabsWrap) tabsWrap.style.display = '';
@@ -1040,18 +1073,20 @@
         subEl.textContent = 'Connecte-toi pour retrouver tes données.';
         panel.innerHTML =
           (accounts.length ? '<div class="auth-saved-note">' + S.icon('hard-drive', 14) + ' ' + accounts.length + ' ' + S.plural(accounts.length, 'compte local enregistré', 'comptes locaux enregistrés') + ' sur cet appareil</div>' : '') +
+          googleBlock() +
           '<form id="loginForm" class="auth-form" novalidate autocomplete="on">' +
             '<div class="field"><label for="loginEmail">Adresse e-mail</label><input class="input" id="loginEmail" type="email" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="toi@exemple.fr" required></div>' +
             '<div class="field"><label for="loginPassword">Mot de passe</label><div class="pwd-wrap"><input class="input" id="loginPassword" type="password" autocomplete="current-password" placeholder="Ton mot de passe" required><button type="button" class="pwd-toggle" aria-label="Afficher le mot de passe">' + S.icon('eye', 17) + '</button></div></div>' +
             '<div class="auth-error" id="authError" role="alert" hidden></div>' +
             '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('log-in', 17) + ' Se connecter</button>' +
           '</form>' +
-          '<div class="auth-links"><button type="button" class="link-btn" id="authForgot">Mot de passe oublié ?</button><span>' + S.icon('lock', 12) + ' Aucun envoi vers Internet</span></div>';
+          '<div class="auth-links"><button type="button" class="link-btn" id="authForgot">Mot de passe oublié ?</button><span>' + S.icon('lock', 12) + ' Données stockées sur cet appareil</span></div>';
       } else {
         titleEl.textContent = 'Crée ton compte';
         subEl.textContent = 'Quelques secondes, et ton espace est prêt.';
         panel.innerHTML =
           (legacy ? '<div class="auth-import-note">' + S.icon('check-circle', 15) + '<span>Les données déjà présentes sur cet appareil seront reprises dans ton nouveau compte.</span></div>' : '') +
+          googleBlock() +
           '<form id="signupForm" class="auth-form" novalidate autocomplete="on">' +
             '<div class="form-grid two"><div class="field"><label for="signupName">Prénom</label><input class="input" id="signupName" type="text" maxlength="40" autocomplete="given-name" placeholder="Ex. Alex" value="' + S.esc(legacyName) + '" required><span class="field-error" data-auth-err="name">2 caractères minimum.</span></div>' +
             '<div class="field"><label for="signupCurrency">Devise</label><select class="select" id="signupCurrency">' + S.CURRENCIES.map(function (c) { return '<option value="' + c.code + '"' + (c.code === legacyCurrency ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div></div>' +
@@ -1064,6 +1099,7 @@
           '<div class="auth-links"><span>' + S.icon('mail', 12) + ' Un code de vérification à 6 chiffres te sera envoyé par e-mail</span></div>';
       }
       bindPanel(tab);
+      mountGoogle();
     }
 
     function bindPanel(tab) {
@@ -1233,15 +1269,37 @@
     if (!acc) return '';
     var created = S.fmtDate(S.toISO(acc.createdAt ? new Date(acc.createdAt) : new Date()));
     var seen = S.fmtDate(S.toISO(acc.lastLoginAt ? new Date(acc.lastLoginAt) : new Date()));
+    var googleOn = !!acc.googleSub;
+    var avatarHTML = googleOn && acc.picture ? '<img src="' + S.esc(acc.picture) + '" alt="" referrerpolicy="no-referrer">' : S.esc(S.initials(acc.name || 'Moi'));
+    var badgeHTML = googleOn ? '<div class="account-badge google-badge">' + S.googleMark() + ' Connecté avec Google</div>' : '<div class="account-badge">' + S.icon('lock', 12) + ' Compte local sécurisé</div>';
+    var pwdLabel = acc.hash ? 'Changer le mot de passe' : 'Définir un mot de passe';
+    var googleCard = '<div class="google-link-card"><strong>' + S.googleMark() + (googleOn ? 'Google associé' : 'Connexion Google') + '</strong><p>' +
+      (googleOn
+        ? (acc.hash ? 'Tu peux te connecter avec Google ou avec ton mot de passe. Les deux mènent au même compte.' : 'Ta connexion passe par Google, sans mot de passe. Définis un mot de passe pour pouvoir aussi te connecter sans Google.')
+        : 'Associe ton compte Google pour te connecter en un geste, sans retenir de mot de passe.') + '</p>' +
+      (googleOn
+        ? '<div class="g-actions"><button type="button" class="btn btn-ghost btn-sm" data-action="google-unlink">' + S.icon('unlink', 15) + ' Dissocier Google</button></div>'
+        : '<div class="google-slot" id="googleLinkSlot" style="margin-top:10px"></div>') +
+      '</div>';
     return '<section class="settings-card account-card" id="accountCard"><h3>' + S.icon('shield-check', 18) + ' Mon compte</h3>' +
-      '<div class="account-hero"><div class="account-avatar">' + S.esc(S.initials(acc.name || 'Moi')) + '</div><div class="row-main"><strong>' + S.esc(acc.name || 'Mon compte') + '</strong><span>' + S.esc(acc.email) + '</span><div class="account-badge">' + S.icon('lock', 12) + ' Compte local sécurisé</div></div></div>' +
+      '<div class="account-hero"><div class="account-avatar">' + avatarHTML + '</div><div class="row-main"><strong>' + S.esc(acc.name || 'Mon compte') + '</strong><span>' + S.esc(acc.email) + '</span>' + badgeHTML + '</div></div>' +
       '<div class="kv"><span>Membre depuis</span><span>' + created + '</span></div>' +
       '<div class="kv"><span>Dernière connexion</span><span>' + seen + '</span></div>' +
       '<div class="kv"><span>Stockage</span><span>Cet appareil uniquement</span></div>' +
-      '<div class="account-actions"><button type="button" class="btn btn-soft btn-sm" data-action="edit-account">' + S.icon('pencil', 15) + ' Modifier le compte</button><button type="button" class="btn btn-ghost btn-sm" data-action="change-password">' + S.icon('key', 15) + ' Changer le mot de passe</button><button type="button" class="btn btn-ghost btn-sm" data-action="logout">' + S.icon('log-out', 15) + ' Se déconnecter</button></div>' +
+      googleCard +
+      '<div class="account-actions"><button type="button" class="btn btn-soft btn-sm" data-action="edit-account">' + S.icon('pencil', 15) + ' Modifier le compte</button><button type="button" class="btn btn-ghost btn-sm" data-action="change-password">' + S.icon('key', 15) + ' ' + pwdLabel + '</button><button type="button" class="btn btn-ghost btn-sm" data-action="logout">' + S.icon('log-out', 15) + ' Se déconnecter</button></div>' +
       '<div class="divider"></div>' +
       '<button type="button" class="btn btn-danger btn-block btn-sm" data-action="delete-account">' + S.icon('trash', 15) + ' Supprimer mon compte</button>' +
-      '<div class="form-note" style="margin-top:12px">' + S.icon('info', 16) + '<span>Ton mot de passe est stocké sous forme de condensat PBKDF2 sur cet appareil. SAVELY n’envoie rien sur Internet et ne peut pas récupérer ton mot de passe à ta place.</span></div></section>';
+      '<div class="form-note" style="margin-top:12px">' + S.icon('info', 16) + '<span>' + (acc.hash ? 'Ton mot de passe est stocké sous forme de condensat PBKDF2 sur cet appareil.' : 'Aucun mot de passe n’est stocké pour ce compte : la connexion se fait via Google.') + ' SAVELY n’envoie pas tes données financières sur Internet.</span></div></section>';
+  };
+
+  S.actions['google-unlink'] = async function () {
+    var acc = S.accountsCurrent(); if (!acc) return;
+    if (!acc.hash) { S.toast('Définis d’abord un mot de passe pour dissocier Google.', 'error'); return; }
+    var ok = await S.confirm({ title: 'Dissocier Google ?', text: 'Tu pourras toujours te connecter avec ton adresse e-mail et ton mot de passe. La photo de profil Google sera retirée.', confirmLabel: 'Dissocier' });
+    if (!ok) return;
+    try { S.googleUnlinkCurrent(); S.renderShell(); S.refresh(); S.toast('Compte Google dissocié.'); }
+    catch (err) { S.toast(err && err.message ? err.message : 'Action impossible.', 'error'); }
   };
 
   S.actions['edit-account'] = function () {
@@ -1262,16 +1320,30 @@
   };
 
   S.actions['change-password'] = function () {
-    var body = '<form id="changePwdForm" novalidate autocomplete="off"><div class="field"><label for="cpCurrent">Mot de passe actuel</label><div class="pwd-wrap"><input class="input" id="cpCurrent" type="password" autocomplete="current-password" placeholder="Ton mot de passe actuel"><button type="button" class="pwd-toggle" aria-label="Afficher">' + S.icon('eye', 17) + '</button></div></div><div class="field"><label for="cpNew">Nouveau mot de passe</label><div class="pwd-wrap"><input class="input" id="cpNew" type="password" autocomplete="new-password" placeholder="8 caractères minimum"><button type="button" class="pwd-toggle" aria-label="Afficher">' + S.icon('eye', 17) + '</button></div><div class="pwd-meter" id="cpMeter"><i></i><i></i><i></i><i></i><span id="cpLabel">8 caractères minimum</span></div></div><div class="field"><label for="cpConfirm">Confirmer le nouveau mot de passe</label><input class="input" id="cpConfirm" type="password" autocomplete="new-password" placeholder="Répète le nouveau mot de passe"></div><div class="auth-error" id="cpErr" role="alert" hidden></div></form>';
-    S.openSheet({ title: 'Changer le mot de passe', subtitle: 'Ton compte local reste sur cet appareil', body: body, footer: '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="changePwdForm" class="btn btn-primary">' + S.icon('key', 16) + ' Mettre à jour</button>', onMount: function (wrap) {
+    var me = S.accountsCurrent();
+    var hasPwd = !!(me && me.hash);
+    var curField = hasPwd
+      ? '<div class="field"><label for="cpCurrent">Mot de passe actuel</label><div class="pwd-wrap"><input class="input" id="cpCurrent" type="password" autocomplete="current-password" placeholder="Ton mot de passe actuel"><button type="button" class="pwd-toggle" aria-label="Afficher">' + S.icon('eye', 17) + '</button></div></div>'
+      : '<div class="form-note" style="margin-bottom:12px">' + S.icon('info', 16) + '<span>Ton compte est connecté avec Google et n’a pas encore de mot de passe. Définis-en un pour pouvoir aussi te connecter avec ton e-mail.</span></div>';
+    var body = '<form id="changePwdForm" novalidate autocomplete="off">' + curField +
+      '<div class="field"><label for="cpNew">' + (hasPwd ? 'Nouveau mot de passe' : 'Mot de passe') + '</label><div class="pwd-wrap"><input class="input" id="cpNew" type="password" autocomplete="new-password" placeholder="8 caractères minimum"><button type="button" class="pwd-toggle" aria-label="Afficher">' + S.icon('eye', 17) + '</button></div><div class="pwd-meter" id="cpMeter"><i></i><i></i><i></i><i></i><span id="cpLabel">8 caractères minimum</span></div></div>' +
+      '<div class="field"><label for="cpConfirm">Confirmer le mot de passe</label><input class="input" id="cpConfirm" type="password" autocomplete="new-password" placeholder="Répète le mot de passe"></div>' +
+      '<div class="auth-error" id="cpErr" role="alert" hidden></div></form>';
+    S.openSheet({ title: hasPwd ? 'Changer le mot de passe' : 'Définir un mot de passe', subtitle: hasPwd ? 'Ton compte local reste sur cet appareil' : 'Pour te connecter aussi sans Google', body: body, footer: '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="changePwdForm" class="btn btn-primary">' + S.icon('key', 16) + ' ' + (hasPwd ? 'Mettre à jour' : 'Définir le mot de passe') + '</button>', onMount: function (wrap) {
       wrap.querySelectorAll('.pwd-toggle').forEach(function (btn) { btn.addEventListener('click', function () { var input = btn.parentNode.querySelector('input'); var show = input.type === 'password'; input.type = show ? 'text' : 'password'; btn.innerHTML = S.icon(show ? 'eye-off' : 'eye', 17); }); });
       var np = wrap.querySelector('#cpNew'); var meter = wrap.querySelector('#cpMeter'); var label = wrap.querySelector('#cpLabel');
       np.addEventListener('input', function () { meter.className = 'pwd-meter' + (np.value ? ' score' + S.passwordScore(np.value) : ''); label.textContent = S.passwordScoreLabel(np.value); });
       wrap.querySelector('#changePwdForm').addEventListener('submit', async function (e) {
         e.preventDefault(); var err = wrap.querySelector('#cpErr'); err.hidden = true;
-        if (np.value !== wrap.querySelector('#cpConfirm').value) { err.textContent = 'Les nouveaux mots de passe ne correspondent pas.'; err.hidden = false; return; }
+        if (np.value !== wrap.querySelector('#cpConfirm').value) { err.textContent = 'Les mots de passe ne correspondent pas.'; err.hidden = false; return; }
         var btn = wrap.querySelector('[form="changePwdForm"]'); if (btn.disabled) return; var original = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Mise à jour…';
-        try { await S.accountsChangePassword(wrap.querySelector('#cpCurrent').value, np.value); S.closeSheet(wrap); S.toast('Mot de passe mis à jour.'); }
+        try {
+          var curEl = wrap.querySelector('#cpCurrent');
+          await S.accountsChangePassword(curEl ? curEl.value : '', np.value);
+          S.closeSheet(wrap);
+          S.toast(hasPwd ? 'Mot de passe mis à jour.' : 'Mot de passe défini. Tu peux aussi te connecter avec ton e-mail.');
+          if (!hasPwd) { S.renderShell(); S.refresh(); }
+        }
         catch (ex) { btn.disabled = false; btn.innerHTML = original; err.textContent = ex.message; err.hidden = false; }
       });
     }});
@@ -1284,14 +1356,16 @@
 
   S.actions['delete-account'] = function () {
     var acc = S.accountsCurrent(); if (!acc) return;
-    var body = '<div class="note-box" style="border-color:rgba(248,113,113,.25);background:rgba(248,113,113,.07)">Cette action supprime définitivement le compte <strong>' + S.esc(acc.email) + '</strong>, ses abonnements, achats, documents, garanties, retours et offres de cet appareil. Elle est irréversible.</div><form id="deleteAccForm" novalidate autocomplete="off" style="margin-top:14px"><div class="field"><label for="delAccPwd">Confirme ton mot de passe</label><input class="input" id="delAccPwd" type="password" autocomplete="current-password" placeholder="Ton mot de passe"></div><div class="field"><label for="delAccText">Tape <strong>' + S.esc(acc.email) + '</strong> pour confirmer</label><input class="input" id="delAccText" type="text" autocomplete="off" placeholder="' + S.esc(acc.email) + '"></div><div class="auth-error" id="delAccErr" role="alert" hidden></div></form>';
+    var pwdField = acc.hash ? '<div class="field"><label for="delAccPwd">Confirme ton mot de passe</label><input class="input" id="delAccPwd" type="password" autocomplete="current-password" placeholder="Ton mot de passe"></div>' : '';
+    var body = '<div class="note-box" style="border-color:rgba(248,113,113,.25);background:rgba(248,113,113,.07)">Cette action supprime définitivement le compte <strong>' + S.esc(acc.email) + '</strong>, ses abonnements, achats, documents, garanties, retours et offres de cet appareil. Elle est irréversible.' + (acc.googleSub ? ' Ton compte Google n’est pas supprimé.' : '') + '</div><form id="deleteAccForm" novalidate autocomplete="off" style="margin-top:14px">' + pwdField + '<div class="field"><label for="delAccText">Tape <strong>' + S.esc(acc.email) + '</strong> pour confirmer</label><input class="input" id="delAccText" type="text" autocomplete="off" placeholder="' + S.esc(acc.email) + '"></div><div class="auth-error" id="delAccErr" role="alert" hidden></div></form>';
     S.openSheet({ title: 'Supprimer mon compte', subtitle: 'Cette action est définitive', body: body, footer: '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="deleteAccForm" class="btn btn-danger">' + S.icon('trash', 16) + ' Supprimer définitivement</button>', onMount: function (wrap) {
       wrap.querySelector('#deleteAccForm').addEventListener('submit', async function (e) {
         e.preventDefault(); var err = wrap.querySelector('#delAccErr'); err.hidden = true;
         if (normEmail(wrap.querySelector('#delAccText').value) !== normEmail(acc.email)) { err.textContent = 'Le texte de confirmation ne correspond pas.'; err.hidden = false; return; }
         var btn = wrap.querySelector('[form="deleteAccForm"]'); if (btn.disabled) return; var original = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Suppression…';
         try {
-          await S.accountsDeleteCurrent(wrap.querySelector('#delAccPwd').value);
+          var pwdEl = wrap.querySelector('#delAccPwd');
+          await S.accountsDeleteCurrent(pwdEl ? pwdEl.value : '');
           S.closeAllSheets();
           S.showAuthScreen();
           S.toast('Compte et données supprimés de cet appareil.');
@@ -1375,10 +1449,13 @@
 
   S.closeSheet = function (el) {
     var target = el || openSheets[openSheets.length - 1];
-    if (!target) return;
-    target.remove();
+    if (!target || target.getAttribute('data-closing')) return;
+    target.setAttribute('data-closing', '1');
     openSheets = openSheets.filter(function (x) { return x !== target; });
     if (!openSheets.length) document.body.classList.remove('no-scroll');
+    if (typeof S.motionOff === 'function' && S.motionOff()) { target.remove(); return; }
+    target.classList.add('closing');
+    setTimeout(function () { if (target.parentNode) target.remove(); }, 190);
   };
 
   S.closeAllSheets = function () {
@@ -1769,7 +1846,7 @@
           '<div class="topbar-actions">' +
             '<button type="button" class="icon-btn" data-action="open-search" aria-label="Rechercher">' + S.icon('search', 19) + '</button>' +
             '<a class="icon-btn" href="notifications.html" aria-label="Notifications">' + S.icon('bell', 19) + (unread ? '<span class="dot" data-badge="unread">' + unread + '</span>' : '') + '</a>' +
-            '<a class="avatar top-avatar" href="parametres.html" aria-label="Paramètres" style="background:rgba(16,185,129,.16);color:#6EE7B7">' + initial + '</a>' +
+            '<a class="avatar top-avatar" href="parametres.html" aria-label="Paramètres" style="background:rgba(16,185,129,.16);color:#6EE7B7">' + ((S.account && S.account.googleSub && S.account.picture) ? '<img src="' + S.esc(S.account.picture) + '" alt="" referrerpolicy="no-referrer">' : initial) + '</a>' +
           '</div>' +
         '</header>' +
         '<main class="view" id="view" tabindex="-1"></main>' +
@@ -1806,6 +1883,7 @@
     if (typeof renderer.mount === 'function') {
       try { renderer.mount(view); } catch (e) { console.error('SAVELY mount error', e); }
     }
+    if (typeof S.motionEnhance === 'function') { try { S.motionEnhance(view); } catch (e2) { console.error('SAVELY motion error', e2); } }
     S.updateBadges();
   };
 
@@ -3765,13 +3843,30 @@
         '<button type="button" class="btn btn-danger btn-block" data-action="reset-all">' + S.icon('trash', 16) + ' Effacer toutes mes données</button>' +
       '</section>';
 
+      /* Apparence & mouvement */
+      var reduceOn = document.documentElement.classList.contains('reduce-motion');
+      html += '<section class="settings-card"><h3>' + S.icon('sparkles', 18) + ' Apparence & mouvement</h3>' +
+        '<div class="switch-row"><div><strong>Animations complètes</strong><p>Transitions de page, compteurs animés, effets de lumière et confettis de bienvenue. Désactive pour une interface plus sobre.</p></div><button type="button" class="switch' + (reduceOn ? '' : ' on') + '" role="switch" aria-checked="' + (reduceOn ? 'false' : 'true') + '" aria-label="Activer ou désactiver les animations" data-action="toggle-motion"></button></div>' +
+        '<div class="form-note" style="margin-top:10px">' + S.icon('info', 16) + '<span>SAVELY respecte aussi automatiquement le réglage « réduire les animations » de ton téléphone ou de ton ordinateur.</span></div></section>';
+
       /* À propos */
-      html += '<section class="settings-card"><h3>' + S.icon('info', 18) + ' À propos</h3><div class="about-line"><span>Application</span><strong>SAVELY ' + S.APP_VERSION + '</strong></div><div class="about-line"><span>Mode</span><strong>100 % local, installable, hors ligne</strong></div><div class="about-line"><span>Compte</span><strong>Local et sécurisé</strong></div><div class="about-line"><span>Données envoyées</span><strong>Aucune</strong></div><p class="small muted" style="margin-top:12px;line-height:1.6">SAVELY réunit tes abonnements, achats, tickets, factures, garanties et retours dans une application rapide et discrète. Tes informations sont enregistrées dans le stockage privé de ce navigateur : personne d’autre n’y a accès.</p></section>';
+      html += '<section class="settings-card"><h3>' + S.icon('info', 18) + ' À propos</h3><div class="about-line"><span>Application</span><strong>SAVELY ' + S.APP_VERSION + '</strong></div><div class="about-line"><span>Mode</span><strong>100 % local, installable, hors ligne</strong></div><div class="about-line"><span>Compte</span><strong>Local, sécurisé, ou via Google</strong></div><div class="about-line"><span>Données envoyées</span><strong>Aucune</strong></div><p class="small muted" style="margin-top:12px;line-height:1.6">SAVELY réunit tes abonnements, achats, tickets, factures, garanties et retours dans une application rapide et discrète. Tes informations sont enregistrées dans le stockage privé de ce navigateur : personne d’autre n’y a accès.</p></section>';
 
       html += '</div><p class="footer-note">SAVELY ' + S.APP_VERSION + ' · Fait pour être utilisé au quotidien, sur mobile comme sur ordinateur.</p>';
       return html;
     },
     mount: function (view) {
+      var googleLinkSlot = view.querySelector('#googleLinkSlot');
+      if (googleLinkSlot && typeof S.mountGoogleButton === 'function' && !S.accountsCurrent().googleSub) {
+        S.mountGoogleButton(googleLinkSlot, {
+          text: 'signin_with',
+          onProfile: function (profile) {
+            try { S.googleLinkCurrent(profile); S.renderShell(); S.refresh(); S.toast('Compte Google associé.'); }
+            catch (err) { S.toast(err && err.message ? err.message : 'Association impossible.', 'error'); }
+          },
+          onError: function (err) { console.warn('SAVELY Google', err && err.message); }
+        });
+      }
       /* Profil */
       var profileForm = view.querySelector('#profileForm');
       if (profileForm) profileForm.addEventListener('submit', function (e) {
@@ -3918,6 +4013,333 @@
     });
     downloadCSV(rows, 'savely-achats-' + S.todayISO() + '.csv');
     S.toast('Export CSV des achats téléchargé.');
+  };
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.0 — connexion Google : Google Identity Services, comptes liés et association */
+(function (S) {
+  'use strict';
+
+  /* Identifiant client OAuth public (application Web) — vérifié par Google sur l’origine du site. */
+  S.GOOGLE_CLIENT_ID = '106553956966-i7gqsjc5s69joust7eb0u2j0c313devh.apps.googleusercontent.com';
+  var GSI_SRC = 'https://accounts.google.com/gsi/client';
+  var gsiPromise = null;
+  var activeGoogleCallback = null;
+  var gsiInitialized = false;
+
+  S.googleConfigured = function () {
+    return typeof S.GOOGLE_CLIENT_ID === 'string' && /\.apps\.googleusercontent\.com$/.test(S.GOOGLE_CLIENT_ID);
+  };
+
+  S.googleMark = function () {
+    return '<span class="g-avatar" aria-hidden="true"><svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.4-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg></span>';
+  };
+
+  S.loadGoogleIdentity = function () {
+    if (window.google && window.google.accounts && window.google.accounts.id) return Promise.resolve(window.google);
+    if (gsiPromise) return gsiPromise;
+    gsiPromise = new Promise(function (resolve, reject) {
+      var done = false;
+      function fail(msg) {
+        if (done) return; done = true; clearTimeout(timer); gsiPromise = null;
+        reject(new Error(msg));
+      }
+      function finish() {
+        if (done) return; done = true; clearTimeout(timer);
+        if (window.google && window.google.accounts && window.google.accounts.id) resolve(window.google);
+        else fail('La connexion Google n’a pas pu être chargée.');
+      }
+      var timer = setTimeout(function () { fail('Google met trop de temps à répondre. Vérifie ta connexion puis réessaie.'); }, 10000);
+      var existing = document.querySelector('script[data-savelly-gsi]');
+      if (existing) { existing.addEventListener('load', finish); existing.addEventListener('error', function () { fail('La connexion Google est indisponible hors ligne.'); }); return; }
+      var s = document.createElement('script');
+      s.src = GSI_SRC; s.async = true; s.defer = true;
+      s.setAttribute('data-savelly-gsi', '1');
+      s.onload = finish;
+      s.onerror = function () { fail('La connexion Google est indisponible hors ligne.'); };
+      document.head.appendChild(s);
+    });
+    return gsiPromise;
+  };
+
+  function b64urlDecode(input) {
+    var str = String(input || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (str.length % 4) str += '=';
+    var bin = atob(str), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (window.TextDecoder) return new TextDecoder('utf-8').decode(bytes);
+    return decodeURIComponent(escape(bin));
+  }
+
+  /* Décode et contrôle le jeton d’identité Google (JWT) : audience, émetteur, expiration, e-mail vérifié. */
+  S.googleProfileFromCredential = function (credential) {
+    if (!credential || typeof credential !== 'string') throw new Error('Réponse Google invalide.');
+    var parts = credential.split('.');
+    if (parts.length !== 3) throw new Error('Réponse Google invalide.');
+    var payload;
+    try { payload = JSON.parse(b64urlDecode(parts[1])); } catch (e) { throw new Error('Réponse Google illisible.'); }
+    if (!payload || !payload.sub || !payload.email) throw new Error('Réponse Google incomplète.');
+    if (payload.aud !== S.GOOGLE_CLIENT_ID) throw new Error('Cette réponse Google ne correspond pas à SAVELY.');
+    if (payload.iss !== 'https://accounts.google.com' && payload.iss !== 'accounts.google.com') throw new Error('Émetteur Google inconnu.');
+    if (!payload.exp || payload.exp * 1000 < Date.now()) throw new Error('La session Google a expiré. Réessaie.');
+    if (payload.email_verified !== true && payload.email_verified !== 'true') throw new Error('Ton adresse Google n’est pas vérifiée.');
+    return {
+      sub: String(payload.sub),
+      email: String(payload.email).trim().toLowerCase(),
+      name: String(payload.given_name || payload.name || '').trim().slice(0, 40),
+      fullName: String(payload.name || '').trim(),
+      picture: typeof payload.picture === 'string' && /^https:\/\//.test(payload.picture) ? payload.picture : '',
+      emailVerified: true
+    };
+  };
+
+  /* Connexion ou création du compte local à partir du profil Google. */
+  S.googleAccountFor = function (profile) {
+    if (!profile || !profile.sub || !profile.email) throw new Error('Profil Google incomplet.');
+    var list = S.accountsList();
+    var mail = profile.email;
+    var existing = list.filter(function (a) { return a.googleSub === profile.sub; })[0] || null;
+    if (!existing) {
+      existing = list.filter(function (a) { return String(a.email || '').trim().toLowerCase() === mail; })[0] || null;
+      if (existing && existing.googleSub && existing.googleSub !== profile.sub) throw new Error('Cette adresse e-mail est déjà associée à un autre compte Google.');
+    }
+    if (existing) {
+      var linked = false;
+      if (!existing.googleSub) { existing.googleSub = profile.sub; linked = true; }
+      existing.picture = profile.picture || existing.picture || '';
+      existing.emailVerified = true;
+      existing.lastLoginAt = Date.now(); existing.updatedAt = Date.now();
+      if (!existing.name && profile.name) existing.name = profile.name;
+      S.accountsSaveList(list);
+      S.account = existing;
+      S.activeStorageKey = S.stateStorageKey(existing.id);
+      try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: existing.id, startedAt: Date.now(), lastSeenAt: Date.now() })); } catch (e) {}
+      S.loadState();
+      if (!S.state.onboarded) { S.state.onboarded = true; if (!S.state.profile.name) S.state.profile.name = existing.name || ''; S.save(); }
+      return { acc: existing, isNew: false, linked: linked };
+    }
+    var name = (profile.name || profile.fullName || mail.split('@')[0] || 'Moi').slice(0, 40);
+    var now = Date.now();
+    var legacy = S.accountsLegacy();
+    var state = S.normalizeState(legacy || S.defaultState());
+    state.onboarded = true;
+    state.profile.name = name;
+    if (!state.profile.currency) state.profile.currency = 'EUR';
+    state.createdAt = state.createdAt || now;
+    var acc = { id: S.uid('acc'), name: name, email: mail, salt: null, hash: null, iterations: 0, provider: 'google', googleSub: profile.sub, picture: profile.picture || '', emailVerified: true, createdAt: now, lastLoginAt: now, updatedAt: now };
+    var key = S.stateStorageKey(acc.id);
+    var fresh = S.accountsList();
+    try { localStorage.setItem(key, JSON.stringify(state)); } catch (e2) { throw new Error('Impossible d’enregistrer les données du compte : stockage du navigateur plein ou indisponible.'); }
+    fresh.push(acc);
+    try { S.accountsSaveList(fresh); } catch (e3) { try { localStorage.removeItem(key); } catch (e4) {} throw e3; }
+    if (legacy) { try { localStorage.removeItem(S.STORAGE_KEY); localStorage.removeItem(S.OLD_SUBS_KEY); localStorage.removeItem(S.OLD_PURCHASES_KEY); } catch (e5) {} }
+    S.account = acc; S.activeStorageKey = key; S.state = state;
+    try { localStorage.setItem(S.SESSION_KEY, JSON.stringify({ accountId: acc.id, startedAt: now, lastSeenAt: now })); } catch (e6) {}
+    try { if (typeof S.celebrate === 'function') S.celebrate(); } catch (e7) {}
+    return { acc: acc, isNew: true, linked: false };
+  };
+
+  S.googleLinkCurrent = function (profile) {
+    if (!S.account) throw new Error('Aucun compte connecté.');
+    var list = S.accountsList();
+    var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
+    if (!acc) throw new Error('Compte introuvable.');
+    var other = list.filter(function (a) { return a.googleSub === profile.sub && a.id !== acc.id; })[0];
+    if (other) throw new Error('Ce compte Google est déjà associé à un autre compte SAVELY sur cet appareil.');
+    acc.googleSub = profile.sub;
+    acc.picture = profile.picture || acc.picture || '';
+    acc.emailVerified = true;
+    acc.updatedAt = Date.now();
+    S.accountsSaveList(list);
+    S.account = acc;
+    return acc;
+  };
+
+  S.googleUnlinkCurrent = function () {
+    if (!S.account) throw new Error('Aucun compte connecté.');
+    var list = S.accountsList();
+    var acc = list.filter(function (a) { return a.id === S.account.id; })[0];
+    if (!acc || !acc.googleSub) throw new Error('Aucun compte Google associé.');
+    if (!acc.hash) throw new Error('Définis d’abord un mot de passe : sans lui, tu ne pourrais plus te connecter à ton compte.');
+    delete acc.googleSub; delete acc.picture; delete acc.provider;
+    acc.updatedAt = Date.now();
+    S.accountsSaveList(list);
+    S.account = acc;
+    return acc;
+  };
+
+  /* Affiche le bouton officiel « Continuer avec Google » dans un conteneur. */
+  S.mountGoogleButton = function (slot, opts) {
+    opts = opts || {};
+    if (!slot) return;
+    if (!S.googleConfigured()) {
+      slot.innerHTML = '<div class="google-unavailable">' + S.googleMark() + ' Connexion Google bientôt disponible</div>';
+      return;
+    }
+    slot.innerHTML = '<div class="google-unavailable">' + S.googleMark() + ' Chargement de Google…</div>';
+    S.loadGoogleIdentity().then(function (google) {
+      if (!slot.isConnected) return;
+      slot.innerHTML = '';
+      var holder = document.createElement('div');
+      holder.style.width = '100%';
+      slot.appendChild(holder);
+      activeGoogleCallback = function (response) {
+        try {
+          var profile = S.googleProfileFromCredential(response && response.credential);
+          if (typeof opts.onProfile === 'function') opts.onProfile(profile);
+        } catch (err) {
+          if (typeof opts.onError === 'function') opts.onError(err); else S.toast(err && err.message ? err.message : 'Connexion Google impossible.', 'error');
+        }
+      };
+      if (!gsiInitialized) {
+        google.accounts.id.initialize({
+          client_id: S.GOOGLE_CLIENT_ID,
+          callback: function (response) { if (activeGoogleCallback) activeGoogleCallback(response); },
+          ux_mode: 'popup',
+          auto_select: false,
+          cancel_on_tap_outside: true,
+          context: 'signin',
+          itp_support: true,
+          locale: 'fr'
+        });
+        gsiInitialized = true;
+      }
+      var width = Math.max(200, Math.min(400, Math.floor((slot.getBoundingClientRect().width || holder.offsetWidth || 320) - 2)));
+      google.accounts.id.renderButton(holder, { type: 'standard', theme: 'filled_black', size: 'large', text: opts.text || 'continue_with', shape: 'pill', logo_alignment: 'center', width: width, locale: 'fr' });
+    }).catch(function (err) {
+      slot.innerHTML = '<div class="google-unavailable">' + S.googleMark() + ' Connexion Google indisponible pour le moment</div>';
+      if (typeof opts.onError === 'function') opts.onError(err);
+    });
+  };
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.0 — mouvement : compteurs, cascade, ondulation, confettis et réglage utilisateur */
+(function (S) {
+  'use strict';
+
+  var MOTION_KEY = 'savely:motion:v1';
+  S.MOTION_KEY = MOTION_KEY;
+  var reduceQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+  function applyStored() {
+    var m = {};
+    try { m = JSON.parse(localStorage.getItem(MOTION_KEY) || '{}') || {}; } catch (e) {}
+    document.documentElement.classList.toggle('reduce-motion', !!m.reduce);
+  }
+  applyStored();
+
+  S.motionOff = function () {
+    return !!((reduceQuery && reduceQuery.matches) || document.documentElement.classList.contains('reduce-motion'));
+  };
+  S.setReduceMotion = function (on) {
+    document.documentElement.classList.toggle('reduce-motion', !!on);
+    try { localStorage.setItem(MOTION_KEY, JSON.stringify({ reduce: !!on })); } catch (e) {}
+  };
+  S.actions = S.actions || {};
+  S.actions['toggle-motion'] = function () {
+    var next = !document.documentElement.classList.contains('reduce-motion');
+    S.setReduceMotion(next);
+    S.refresh();
+    S.toast(next ? 'Animations réduites.' : 'Animations complètes activées.');
+  };
+
+  /* Compteurs animés des montants (data-countup) */
+  S.animateCount = function (el) {
+    var target = parseFloat(el.getAttribute('data-countup'));
+    if (!isFinite(target)) return;
+    if (S.motionOff() || Math.abs(target) < 0.005) { el.textContent = S.money(target); return; }
+    if (el._countRaf) { try { cancelAnimationFrame(el._countRaf); } catch (e) {} }
+    var dur = Math.max(650, Math.min(1300, 520 + Math.log10(Math.abs(target) + 1) * 220));
+    var start = null;
+    function frame(ts) {
+      if (start === null) start = ts;
+      var p = Math.min(1, (ts - start) / dur);
+      var e = 1 - Math.pow(1 - p, 4);
+      el.textContent = S.money(target * e);
+      if (p < 1) el._countRaf = requestAnimationFrame(frame);
+      else { el.textContent = S.money(target); el._countRaf = null; }
+    }
+    el.textContent = S.money(0);
+    el._countRaf = requestAnimationFrame(frame);
+  };
+
+  function syncTopbar() {
+    var y = window.scrollY || document.documentElement.scrollTop || 0;
+    var bars = document.querySelectorAll('.topbar');
+    for (var i = 0; i < bars.length; i++) bars[i].classList.toggle('scrolled', y > 6);
+  }
+  window.addEventListener('scroll', syncTopbar, { passive: true });
+
+  /* Appelé après chaque rendu de page */
+  S.motionEnhance = function (view) {
+    if (!view) return;
+    var kids = view.children || [];
+    for (var i = 0; i < kids.length; i++) { if (kids[i].style) kids[i].style.setProperty('--i', String(Math.min(i, 9))); }
+    var bars = view.querySelectorAll('.bar-row');
+    for (var b = 0; b < bars.length; b++) bars[b].style.setProperty('--bi', String(Math.min(b, 8)));
+    var counts = view.querySelectorAll('[data-countup]');
+    for (var c = 0; c < counts.length; c++) S.animateCount(counts[c]);
+    syncTopbar();
+  };
+
+  /* Ondulation au toucher sur les boutons et cartes */
+  document.addEventListener('pointerdown', function (e) {
+    if (S.motionOff()) return;
+    var t = e.target && e.target.closest ? e.target.closest('.btn,.fab,.tab,.quick,.row-card,.icon-btn,.side-link,.chip,.seg button,.upcoming-item,.suggestion,.alert-item,.notif-item,.quick-grid a') : null;
+    if (!t) return;
+    var r = t.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    var d = Math.max(r.width, r.height) * 1.05;
+    var span = document.createElement('span');
+    span.className = 'ripple';
+    span.style.width = d + 'px'; span.style.height = d + 'px';
+    span.style.left = (e.clientX - r.left - d / 2) + 'px';
+    span.style.top = (e.clientY - r.top - d / 2) + 'px';
+    t.classList.add('ripple-host');
+    t.appendChild(span);
+    setTimeout(function () { if (span.parentNode) span.parentNode.removeChild(span); }, 680);
+  }, { passive: true });
+
+  /* Les pastilles de compteur rebondissent quand leur valeur change */
+  if (typeof S.updateBadges === 'function') {
+    var origBadges = S.updateBadges;
+    S.updateBadges = function () {
+      var els = S.qsa('[data-badge]');
+      var before = els.map(function (el) { return el.textContent; });
+      var res = origBadges.apply(this, arguments);
+      for (var i = 0; i < els.length; i++) {
+        if (before[i] !== els[i].textContent && els[i].textContent && !S.motionOff()) {
+          els[i].classList.remove('bump');
+          void els[i].offsetWidth;
+          els[i].classList.add('bump');
+        }
+      }
+      return res;
+    };
+  }
+
+  /* Confettis discrets à la création d’un compte */
+  S.celebrate = function () {
+    if (S.motionOff()) return;
+    if (document.querySelector('.confetti-layer')) return;
+    var colors = ['#34D399', '#10B981', '#6EE7B7', '#FBBF24', '#60A5FA', '#A78BFA', '#F472B6'];
+    var layer = document.createElement('div');
+    layer.className = 'confetti-layer'; layer.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < 44; i++) {
+      var bit = document.createElement('i');
+      var angle = (Math.PI * 2 * i) / 44 + Math.random() * 0.3;
+      var dist = 110 + Math.random() * 200;
+      bit.style.background = colors[i % colors.length];
+      bit.style.setProperty('--cx', Math.round(Math.cos(angle) * dist) + 'px');
+      bit.style.setProperty('--cy', Math.round(Math.sin(angle) * dist - 80) + 'px');
+      bit.style.setProperty('--cr', Math.round((Math.random() * 2 - 1) * 560) + 'deg');
+      bit.style.setProperty('--cd', Math.round(760 + Math.random() * 520) + 'ms');
+      bit.style.setProperty('--cl', Math.round(Math.random() * 120) + 'ms');
+      if (i % 3 === 0) bit.style.borderRadius = '50%';
+      layer.appendChild(bit);
+    }
+    document.body.appendChild(layer);
+    setTimeout(function () { if (layer.parentNode) layer.parentNode.removeChild(layer); }, 1750);
   };
 })(window.SAVELY = window.SAVELY || {});
 
