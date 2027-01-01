@@ -618,3 +618,26 @@ html.reduce-motion *,html.reduce-motion *::before,html.reduce-motion *::after{an
 html.reduce-motion .view>*{animation:none!important}
 html.reduce-motion .bar-fill,html.reduce-motion .toast::after{animation:none!important}
 html.reduce-motion .hero::before{display:none}
+
+
+/* SAVELY 3.1 — documents (montant, tri), aperçu PDF multipage, sauvegarde */
+.doc-amount{margin-left:auto;color:var(--emerald-bright);font-weight:700;font-size:10.5px;white-space:nowrap}
+.doc-meta{flex-wrap:nowrap;min-width:0}
+.doc-sort-row{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:-4px 0 13px;font-size:11px;color:var(--muted-2);font-weight:600}
+.doc-sort{width:auto;max-width:230px;height:36px;font-size:11.5px;padding:0 34px 0 11px;border-radius:11px}
+.preview-wrap.pdf-mode{display:block;overflow-y:auto;overflow-x:hidden;align-items:stretch;justify-content:flex-start;background:#0A100E;padding:8px;-webkit-overflow-scrolling:touch}
+.pdf-pages{display:flex;flex-direction:column;gap:10px;width:100%}
+.pdf-page{position:relative;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 6px 18px rgba(0,0,0,.3);animation:pdfPageIn .24s ease both}
+.pdf-page canvas{display:block;width:100%;height:auto}
+.pdf-page-num{position:absolute;right:8px;bottom:8px;padding:3px 7px;border-radius:7px;background:rgba(4,10,8,.8);color:#E6F3EE;font-size:10px;font-weight:700;letter-spacing:.02em;pointer-events:none}
+.pdf-status{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;padding:30px 14px;color:var(--muted);font-size:12.5px;text-align:center}
+.pdf-status .spinner{border-color:rgba(52,211,153,.22);border-top-color:var(--emerald-bright)}
+@keyframes pdfPageIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.backup-status{display:flex;align-items:flex-start;gap:8px;margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(16,185,129,.07);border:1px solid rgba(52,211,153,.18);font-size:11px;color:var(--muted);line-height:1.5}
+.backup-status svg{flex:none;margin-top:1px;color:var(--emerald-bright)}
+.privacy-link{color:var(--emerald-bright);text-decoration:underline;text-decoration-color:rgba(52,211,153,.4);text-underline-offset:2px}
+.privacy-link:hover{text-decoration-color:var(--emerald-bright)}
+.about-line strong{max-width:66%;text-align:right;font-size:11px;line-height:1.4}
+.settings-card a.privacy-link{font-weight:650}
+
+.side-note a:hover{color:var(--emerald-bright)}

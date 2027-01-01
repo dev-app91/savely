@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#060A09">
+<title>Confidentialité & données — SAVELY</title>
+<meta name="description" content="Ce que SAVELY garde sur ton appareil, ce qui passe par EmailJS et Google, et la solution de vérification e-mail côté serveur proposée.">
+<meta property="og:title" content="Confidentialité & données — SAVELY">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<link rel="manifest" href="./manifest.webmanifest?v=3.1.0">
+<link rel="icon" href="./favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="stylesheet" href="./assets/app.css?v=3.1.0">
+<style>
+.legal-wrap{max-width:820px;margin:0 auto;padding:26px 18px 60px}
+.legal-top{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:24px}
+.legal-brand{display:flex;align-items:center;gap:11px;font-weight:800;letter-spacing:.16em;font-size:13px}
+.legal-brand img{width:38px;height:38px;border-radius:12px}
+.legal-back{font-size:12px;font-weight:650;color:var(--emerald-bright);padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
+.legal-wrap h1{font-size:clamp(28px,6vw,42px);line-height:1.1;letter-spacing:-.02em;margin:0 0 12px}
+.legal-lead{color:var(--muted);font-size:14.5px;line-height:1.65;max-width:680px;margin-bottom:22px}
+.legal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:18px 0 26px}
+.legal-kpi{padding:14px 15px;border-radius:16px;border:1px solid var(--line);background:rgba(255,255,255,.032)}
+.legal-kpi strong{display:block;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--emerald-bright);margin-bottom:4px}
+.legal-kpi span{display:block;font-size:12px;color:var(--muted);line-height:1.5}
+.legal-card{padding:20px 19px;border-radius:20px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.018));margin-bottom:13px}
+.legal-card h2{display:flex;align-items:center;gap:9px;font-size:17px;margin:0 0 10px}
+.legal-card h3{font-size:13.5px;margin:16px 0 6px;color:#DCEBE5}
+.legal-card p,.legal-card li{font-size:12.5px;color:var(--muted);line-height:1.68}
+.legal-card p+p{margin-top:9px}
+.legal-card ul{margin:8px 0 0;padding-left:19px}
+.legal-card li+li{margin-top:6px}
+.legal-card strong{color:var(--text)}
+.legal-card code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:5px;color:#BFE9D8}
+.legal-warn{border-color:rgba(251,191,36,.26);background:rgba(251,191,36,.065)}
+.legal-good{border-color:rgba(52,211,153,.22);background:rgba(16,185,129,.06)}
+.legal-table{width:100%;border-collapse:collapse;margin-top:10px}
+.legal-table th,.legal-table td{text-align:left;vertical-align:top;padding:9px 8px;border-bottom:1px solid rgba(255,255,255,.06);font-size:12px;line-height:1.55;color:var(--muted)}
+.legal-table th{color:var(--text);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.legal-table tr:last-child td{border-bottom:0}
+.legal-badge{display:inline-block;padding:2px 7px;border-radius:99px;font-size:9.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:rgba(96,165,250,.14);color:#BFDBFE;border:1px solid rgba(96,165,250,.28)}
+.legal-note{margin-top:22px;padding:13px 14px;border-radius:14px;border:1px dashed var(--line-strong);font-size:11px;color:var(--muted-2);line-height:1.6}
+.legal-foot{margin-top:20px;text-align:center;font-size:11px;color:var(--muted-2);line-height:1.7}
+.legal-foot a{color:var(--emerald-bright)}
+.legal-wrap a{text-decoration:underline;text-decoration-color:rgba(52,211,153,.35);text-underline-offset:2px}
+@media(max-width:560px){.legal-grid{grid-template-columns:1fr}.legal-card{padding:17px 15px}.legal-table th,.legal-table td{padding:8px 5px;font-size:11.5px}}
+</style>
+</head>
+<body>
+<main class="legal-wrap">
+  <div class="legal-top">
+    <a class="legal-brand" href="./"><img src="./icons/icon-192.png" alt="" width="38" height="38">SAVELY</a>
+    <a class="legal-back" href="./">Ouvrir l’application</a>
+  </div>
+  <h1>Confidentialité & données</h1>
+  <p class="legal-lead">SAVELY est une application locale, installable et sans serveur SAVELY. Cette page explique simplement ce qui reste sur ton appareil, ce qui passe par des services externes, et ce qui reste à améliorer. Dernière mise à jour : 1<sup>er</sup> janvier 2027.</p>
+
+  <div class="legal-grid">
+    <div class="legal-kpi"><strong>Sur ton appareil</strong><span>Comptes, abonnements, achats, documents, garanties, retours et réglages.</span></div>
+    <div class="legal-kpi"><strong>Fichiers non chiffrés</strong><span>Tes tickets, factures et PDF restent dans le stockage du navigateur, sans chiffrement.</span></div>
+    <div class="legal-kpi"><strong>Hors de ton appareil</strong><span>EmailJS pour le code d’inscription, Google si tu utilises « Continuer avec Google », GitHub Pages pour l’hébergement.</span></div>
+    <div class="legal-kpi"><strong>Pas de pistage</strong><span>Aucune publicité, aucun outil de statistiques, aucun revendeur de données.</span></div>
+  </div>
+
+  <section class="legal-card legal-good">
+    <h2>1. Ce que SAVELY garde sur ton appareil</h2>
+    <p>SAVELY n’envoie pas tes données à un serveur SAVELY : il n’y en a pas. Tout est enregistré dans le stockage local de ton navigateur (<code>localStorage</code> et <code>IndexedDB</code>) :</p>
+    <ul>
+      <li><strong>Ton compte local</strong> : prénom, adresse e-mail, empreinte PBKDF2 de ton mot de passe (le mot de passe n’est pas stocké en clair) et, si tu l’as associé, ton identifiant Google et l’adresse de ta photo de profil.</li>
+      <li><strong>Tes données</strong> : abonnements, achats, documents, garanties, retours, promotions, notifications et réglages.</li>
+      <li><strong>Tes fichiers</strong> : photos, tickets, factures et PDF sont stockés dans la base <code>savely-media</code> de ce navigateur. Ils restent sur cet appareil et ne sont jamais envoyés à SAVELY.</li>
+      <li><strong>Tes sauvegardes</strong> : le fichier JSON que tu exportes toi-même inclut tes données et tes fichiers (jusqu’à 20 Mo par document).</li>
+    </ul>
+    <p style="margin-top:11px"><strong>Important : les fichiers et les sauvegardes ne sont pas chiffrés.</strong> Toute personne qui a accès à cet appareil et arrive à ouvrir ce navigateur ou SAVELY peut consulter tes données. Utilise un code d’écran sur ton téléphone et un mot de passe solide. Si tu changes d’appareil ou effaces les données du navigateur, rien n’est récupérable sans sauvegarde.</p>
+    <p>Il n’y a aucune synchronisation entre appareils : chaque navigateur a ses propres données.</p>
+  </section>
+
+  <section class="legal-card">
+    <h2>2. Les services externes utilisés</h2>
+    <table class="legal-table">
+      <thead><tr><th>Service</th><th>Quand</th><th>Ce qui est transmis</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>EmailJS</strong><br><span class="legal-badge">e-mail</span></td>
+          <td>À la création d’un compte par e-mail et lors d’un renvoi de code.</td>
+          <td>Ton adresse e-mail, ton prénom et le code de vérification à 6 chiffres, pour que EmailJS expédie l’e-mail. La clé publique EmailJS est intégrée au site.</td>
+        </tr>
+        <tr>
+          <td><strong>Google Identity Services</strong><br><span class="legal-badge">connexion</span></td>
+          <td>Sur l’écran de connexion, et si tu choisis « Continuer avec Google ».</td>
+          <td>Le script Google est chargé sur l’écran de connexion (Google peut donc voir que tu ouvres cette page). Si tu cliques, Google fournit à SAVELY ton nom, ton adresse e-mail, un identifiant et éventuellement ta photo. SAVELY ne reçoit jamais ton mot de passe Google.</td>
+        </tr>
+        <tr>
+          <td><strong>GitHub Pages</strong><br><span class="legal-badge">hébergement</span></td>
+          <td>À chaque ouverture du site.</td>
+          <td>Le site est hébergé par GitHub Pages, qui enregistre des journaux techniques habituels (adresse IP, date, navigateur) pour servir les pages.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p style="margin-top:11px">Ces services ont leurs propres politiques de confidentialité. SAVELY n’a aucun autre traceur, aucune publicité et aucun outil de mesure d’audience.</p>
+  </section>
+
+  <section class="legal-card legal-warn">
+    <h2>3. Vérification de l’e-mail : ce qui est fait aujourd’hui</h2>
+    <p>Le code à 6 chiffres est <strong>généré dans ton navigateur</strong>, envoyé par EmailJS, puis <strong>vérifié dans ton navigateur</strong>. C’est une protection contre les erreurs de saisie et les inscriptions fantômes simples, mais ce n’est pas une vérification forte côté serveur.</p>
+    <ul>
+      <li>Comme la clé publique EmailJS est présente dans le code du site, une personne technique peut appeler le même service d’envoi.</li>
+      <li>Le contrôle du code étant fait par le navigateur, quelqu’un qui modifie le JavaScript ou ouvre la console peut contourner l’étape.</li>
+      <li>Il n’y a pas de base de comptes sur un serveur : ton compte et tes données restent locaux.</li>
+    </ul>
+  </section>
+
+  <section class="legal-card">
+    <h2>4. Solution côté serveur proposée — pas encore installée</h2>
+    <p>Pour que la vérification de l’e-mail devienne une vraie preuve de possession de l’adresse, il faut un service en ligne qui garde le secret et prenne la décision. Voici ce que je propose, <strong>sans l’avoir installé</strong> :</p>
+    <h3>Ce qu’il faudrait installer</h3>
+    <ul>
+      <li><strong>Une fonction serveur</strong> : par exemple une Edge Function Supabase, un Cloudflare Worker ou une fonction Vercel/Netlify.</li>
+      <li><strong>Un stockage temporaire des codes</strong> : table Postgres/Supabase ou KV, avec le code haché (jamais en clair), sa date d’expiration et un compteur de tentatives.</li>
+      <li><strong>Un fournisseur d’e-mail côté serveur</strong> : Resend, Brevo, Postmark, ou EmailJS appelé avec une clé privée. La clé secrète reste dans les variables d’environnement du serveur, jamais dans le navigateur.</li>
+      <li><strong>Un domaine expéditeur vérifié</strong> (par exemple un sous-domaine ou un domaine possédé par l’éditeur) pour que les e-mails ne partent pas en spam et respectent les règles des fournisseurs.</li>
+    </ul>
+    <h3>Comment ça marcherait</h3>
+    <ul>
+      <li><code>POST /send-code</code> : le serveur valide l’adresse, applique une limite de fréquence (par exemple 3 demandes par 10 minutes et par adresse/IP), génère un code aléatoire sécurisé, enregistre son empreinte avec une expiration de 10 minutes, puis envoie l’e-mail.</li>
+      <li><code>POST /verify-code</code> : le serveur compare le code reçu à l’empreinte, vérifie l’expiration et les tentatives (5 maximum), puis renvoie un jeton signé de courte durée. Le navigateur utilise ce jeton pour finaliser la création du compte local.</li>
+      <li>Le code n’est plus généré ni conservé dans le navigateur. La clé EmailJS publique disparaît du code client.</li>
+    </ul>
+    <h3>Ce que cela demande concrètement</h3>
+    <ul>
+      <li>Créer un compte sur la plateforme choisie et y déployer la fonction (opération technique, quelques fichiers).</li>
+      <li>Renseigner les secrets (clé API e-mail, URL de la base) dans la plateforme, pas dans le dépôt GitHub.</li>
+      <li>Vérifier le domaine expéditeur et autoriser l’origine <code>https://dev-app91.github.io</code>.</li>
+      <li>Mettre à jour le client SAVELY, tester les limites et les erreurs, puis modifier cette page.</li>
+      <li>Prévoir la maintenance : les paliers gratuits suffisent en général pour un usage personnel, mais un compte peut être suspendu ou limité, et le service doit rester en ligne pour les nouvelles inscriptions.</li>
+    </ul>
+    <p><strong>Tant que ce backend n’est pas déployé, SAVELY reste dans le mode décrit au point 3.</strong> Je ne l’installe pas sans ton accord.</p>
+  </section>
+
+  <section class="legal-card">
+    <h2>5. Ton contrôle et tes droits</h2>
+    <ul>
+      <li><strong>Exporter</strong> : dans Paramètres → Mes données, tu peux télécharger une sauvegarde complète de ton compte.</li>
+      <li><strong>Supprimer</strong> : tu peux supprimer un document, vider les données du compte connecté ou supprimer ton compte local. Cela efface aussi ses fichiers de cet appareil.</li>
+      <li><strong>Aucun serveur</strong> : il n’existe pas de copie de tes données chez SAVELY à supprimer. Les journaux techniques de GitHub Pages et les e-mails envoyés via EmailJS dépendent de ces services.</li>
+      <li><strong>Question ou demande</strong> : écris à <a href="mailto:lefou91310@gmail.com">lefou91310@gmail.com</a>.</li>
+    </ul>
+  </section>
+
+  <p class="legal-note">Version de travail à relire par l’éditeur avant diffusion officielle. Cette page décrit le fonctionnement de SAVELY 3.1.0 au 1<sup>er</sup> janvier 2027 ; elle ne remplace pas la politique de confidentialité propre à EmailJS, Google ou GitHub.</p>
+  <p class="legal-foot"><a href="./">Retour à SAVELY</a> · SAVELY 3.1.0</p>
+</main>
+</body>
+</html>

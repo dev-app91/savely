@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.0.0';
+  S.APP_VERSION = '3.1.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -220,6 +220,12 @@
     }
   };
 
+  S.normAmount = function (value) {
+    if (value === '' || value === null || typeof value === 'undefined') return null;
+    var n = Number(String(value).replace(',', '.'));
+    return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+  };
+
   S.moneyPer = function (amount, frequency) {
     var f = S.FREQUENCIES[frequency] || S.FREQUENCIES.monthly;
     var base = S.money(amount || 0);
@@ -360,6 +366,11 @@
     out.settings.reminderDays = Number.isFinite(Number(out.settings.reminderDays)) ? Number(out.settings.reminderDays) : 7;
     out.settings.warrantyDays = Number.isFinite(Number(out.settings.warrantyDays)) ? Number(out.settings.warrantyDays) : 30;
     out.settings.returnDays = Number.isFinite(Number(out.settings.returnDays)) ? Number(out.settings.returnDays) : 7;
+    out.documents.forEach(function (d) {
+      if (!d || typeof d !== 'object') return;
+      if (d.amount === '' || d.amount === null || typeof d.amount === 'undefined') d.amount = null;
+      else { var n = Number(String(d.amount).replace(',', '.')); d.amount = isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null; }
+    });
     return out;
   };
 
@@ -1030,7 +1041,7 @@
             '<button type="button" role="tab" data-auth-tab="login">' + S.icon('log-in', 16) + ' Se connecter</button>' +
           '</div>' +
           '<div id="authPanel"></div>' +
-          '<div class="auth-footnote">' + S.icon('shield-check', 14) + '<span>Mot de passe protégé par PBKDF2, ou connexion Google : dans les deux cas, tes données SAVELY restent sur cet appareil.</span></div>' +
+          '<div class="auth-footnote">' + S.icon('shield-check', 14) + '<span>Mot de passe protégé par PBKDF2, ou connexion Google : dans les deux cas, tes données SAVELY restent sur cet appareil, non chiffrées. <a class="privacy-link" href="confidentialite.html">Confidentialité & données</a>.</span></div>' +
         '</section>' +
       '</div>';
     document.body.appendChild(el);
@@ -1584,7 +1595,11 @@
         var store = t.objectStore(S.DB_STORE);
         var result;
         try { result = fn(store); } catch (e) { reject(e); return; }
-        t.oncomplete = function () { resolve(result && result.result !== undefined ? result.result : result); };
+        t.oncomplete = function () {
+          /* Un IDBRequest (get/put/delete) doit toujours renvoyer sa propriété result, même vide. */
+          if (result && typeof result === 'object' && 'result' in result) resolve(result.result);
+          else resolve(result);
+        };
         t.onerror = function () { reject(t.error || new Error('Erreur de stockage')); };
         t.onabort = function () { reject(t.error || new Error('Stockage interrompu')); };
       });
@@ -1605,7 +1620,7 @@
     var name = (file.name || '').toLowerCase();
     var isImage = type.indexOf('image/') === 0 || /\.(jpg|jpeg|png|webp|gif|heic|heif)$/.test(name);
     var isPdf = type === 'application/pdf' || /\.pdf$/.test(name);
-    if (!isImage && !isPdf) return 'Format non pris en charge : utilise une image (JPG, PNG, WEBP) ou un PDF.';
+    if (!isImage && !isPdf) return 'Format non pris en charge : utilise une image (JPG, PNG, WEBP, HEIC) ou un PDF.';
     if (file.size > S.MAX_FILE_BYTES) return 'Fichier trop volumineux : 20 Mo maximum par document.';
     if (file.size === 0) return 'Ce fichier est vide.';
     return '';
@@ -1622,24 +1637,71 @@
     return 'image/jpeg';
   };
 
+  S.isHeicFile = function (file) {
+    if (!file) return false;
+    var type = String(file.type || '').toLowerCase();
+    var name = String(file.name || '').toLowerCase();
+    return type === 'image/heic' || type === 'image/heif' || /\.(heic|heif)$/.test(name);
+  };
+
+  var heicLibPromise = null;
+  S.ensureHeicLib = function () {
+    if (typeof window.heic2any === 'function') return Promise.resolve(window.heic2any);
+    if (heicLibPromise) return heicLibPromise;
+    heicLibPromise = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = new URL('./assets/vendor/heic2any.min.js?v=3.1.0', document.baseURI).href;
+      s.async = true;
+      s.onload = function () {
+        if (typeof window.heic2any === 'function') resolve(window.heic2any);
+        else { heicLibPromise = null; reject(new Error('Convertisseur HEIC indisponible.')); }
+      };
+      s.onerror = function () { heicLibPromise = null; reject(new Error('Impossible de charger le convertisseur HEIC. Vérifie ta connexion puis réessaie.')); };
+      document.head.appendChild(s);
+    });
+    return heicLibPromise;
+  };
+
+  /* Convertit une photo HEIC/HEIF en JPEG avant stockage, pour qu’elle s’affiche partout. */
+  S.convertHeicFile = async function (file) {
+    if (!S.isHeicFile(file)) return file;
+    var lib = await S.ensureHeicLib();
+    var converted;
+    try { converted = await lib({ blob: file, toType: 'image/jpeg', quality: 0.9 }); }
+    catch (e) { throw new Error('La conversion de cette photo HEIC a échoué. Exporte-la en JPG depuis Photos puis réessaie.'); }
+    var out = Array.isArray(converted) ? converted[0] : converted;
+    if (!out || !out.size) throw new Error('La conversion HEIC n’a produit aucun fichier.');
+    var name = String(file.name || 'photo').replace(/\.(heic|heif)$/i, '') + '.jpg';
+    try { return new File([out], name, { type: 'image/jpeg', lastModified: Date.now() }); }
+    catch (e2) { try { out.name = name; } catch (e3) {} return out; }
+  };
+
   S.saveDocumentFile = async function (file, meta) {
     meta = meta || {};
     var error = S.checkFile(file);
     if (error) throw new Error(error);
+    var sourceName = file.name || '';
+    var prepared = file;
+    if (S.isHeicFile(file)) {
+      prepared = await S.convertHeicFile(file);
+      var convertedError = S.checkFile(prepared);
+      if (convertedError) throw new Error(convertedError);
+    }
     var id = S.uid('doc');
-    var mime = S.guessMime(file);
+    var mime = S.guessMime(prepared);
     var doc = {
       id: id,
-      name: meta.name || file.name || ('Document ' + S.fmtDate(S.todayISO())),
+      name: meta.name || prepared.name || sourceName || ('Document ' + S.fmtDate(S.todayISO())),
       mime: mime,
-      size: file.size,
+      size: prepared.size,
       category: meta.category || 'autre',
       date: S.parseISO(meta.date) ? meta.date : S.todayISO(),
+      amount: S.normAmount(meta.amount),
       note: meta.note || '',
       purchaseId: meta.purchaseId || null,
       createdAt: Date.now()
     };
-    await S.putBlob(id, file);
+    await S.putBlob(id, prepared);
     S.state.documents.unshift(doc);
     S.save();
     return doc;
@@ -1654,11 +1716,115 @@
     return url;
   };
 
+  var pdfLibPromise = null;
+  S.ensurePdfLib = function () {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (pdfLibPromise) return pdfLibPromise;
+    pdfLibPromise = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = new URL('./assets/vendor/pdf.min.js?v=3.1.0', document.baseURI).href;
+      s.async = true;
+      s.onload = function () {
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.1.0', document.baseURI).href;
+          resolve(window.pdfjsLib);
+        } else { pdfLibPromise = null; reject(new Error('Lecteur PDF indisponible.')); }
+      };
+      s.onerror = function () { pdfLibPromise = null; reject(new Error('Impossible de charger le lecteur PDF.')); };
+      document.head.appendChild(s);
+    });
+    return pdfLibPromise;
+  };
+
+  S.cancelPdfPreview = function () {
+    S._pdfToken = (S._pdfToken || 0) + 1;
+    if (S._pdfLoading) { try { S._pdfLoading.destroy(); } catch (e) {} S._pdfLoading = null; }
+  };
+
+  /* Affiche toutes les pages d’un PDF en canvas (lisible sur iPhone, contrairement à un iframe). */
+  S.renderPdfPages = async function (container, url) {
+    if (!container) return;
+    S.cancelPdfPreview();
+    var token = S._pdfToken;
+    container.classList.add('pdf-mode');
+    container.innerHTML = '<div class="pdf-status"><span class="spinner"></span> Chargement du PDF…</div>';
+    var lib = await S.ensurePdfLib();
+    if (token !== S._pdfToken || !container.isConnected) return;
+    var loadingTask = lib.getDocument({ url: url });
+    S._pdfLoading = loadingTask;
+    var pdf = await loadingTask.promise;
+    if (token !== S._pdfToken || !container.isConnected) return;
+    container.innerHTML = '';
+    var pagesEl = document.createElement('div');
+    pagesEl.className = 'pdf-pages';
+    container.appendChild(pagesEl);
+    var avail = Math.max(260, Math.min(880, (container.clientWidth || window.innerWidth || 360) - 20));
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (var n = 1; n <= pdf.numPages; n++) {
+      if (token !== S._pdfToken || !container.isConnected) return;
+      var page = await pdf.getPage(n);
+      if (token !== S._pdfToken || !container.isConnected) return;
+      var base = page.getViewport({ scale: 1 });
+      var cssScale = avail / base.width;
+      var viewport = page.getViewport({ scale: cssScale * dpr });
+      var wrap = document.createElement('div');
+      wrap.className = 'pdf-page';
+      var canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.floor(viewport.width));
+      canvas.height = Math.max(1, Math.floor(viewport.height));
+      canvas.style.width = '100%';
+      canvas.style.height = 'auto';
+      canvas.setAttribute('aria-label', 'Page ' + n + ' sur ' + pdf.numPages);
+      wrap.appendChild(canvas);
+      var num = document.createElement('span');
+      num.className = 'pdf-page-num';
+      num.textContent = n + ' / ' + pdf.numPages;
+      wrap.appendChild(num);
+      pagesEl.appendChild(wrap);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise;
+    }
+  };
+
   S.docViewerURL = function (doc, url) {
     var name = S.esc((doc && doc.name) || 'Document');
     var isPdf = doc && doc.mime === 'application/pdf';
-    var body = isPdf ? '<iframe src="' + S.esc(url) + '" title="' + name + '"></iframe>' : '<img src="' + S.esc(url) + '" alt="' + name + '">';
-    var html = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + name + ' — SAVELY</title><style>html,body{margin:0;height:100%;background:#060A09;color:#F2F7F5;font-family:system-ui,sans-serif}body{display:flex;align-items:center;justify-content:center}img{max-width:100vw;max-height:100vh;object-fit:contain}iframe{width:100vw;height:100vh;border:0;background:#fff}</style></head><body>' + body + '</body></html>';
+    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.1.0', document.baseURI).href;
+    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.1.0', document.baseURI).href;
+    var body;
+    if (isPdf) {
+      var jsUrl = JSON.stringify(url);
+      body = '<div id="pages"><div class="status"><span class="spinner"></span> Chargement du PDF…</div></div>' +
+        '<script src="' + S.esc(pdfScript) + '"></script>' +
+        '<script>(function(){' +
+          'var url=' + jsUrl + ';var box=document.getElementById("pages");' +
+          'function fail(){box.innerHTML="";var p=document.createElement("p");p.className="status";p.textContent="Aperçu multipage indisponible. Affichage simplifié ci-dessous.";box.appendChild(p);var f=document.createElement("iframe");f.src=url;f.title="Document PDF";box.appendChild(f);}' +
+          'if(!window.pdfjsLib){fail();return;}' +
+          'pdfjsLib.GlobalWorkerOptions.workerSrc=' + JSON.stringify(pdfWorker) + ';' +
+          'var dpr=Math.min(window.devicePixelRatio||1,2);' +
+          'pdfjsLib.getDocument({url:url}).promise.then(function(pdf){' +
+            'box.innerHTML="";var w=Math.min(900,Math.max(260,window.innerWidth-24));var n=1;' +
+            'function next(){if(n>pdf.numPages)return;pdf.getPage(n).then(function(page){' +
+              'var base=page.getViewport({scale:1});var css=w/base.width;var vp=page.getViewport({scale:css*dpr});' +
+              'var wrap=document.createElement("div");wrap.className="page";var canvas=document.createElement("canvas");' +
+              'canvas.width=Math.floor(vp.width);canvas.height=Math.floor(vp.height);canvas.style.width=w+"px";canvas.style.height="auto";' +
+              'wrap.appendChild(canvas);box.appendChild(wrap);' +
+              'page.render({canvasContext:canvas.getContext("2d"),viewport:vp}).promise.then(function(){n++;next();});' +
+            '}).catch(fail);}next();' +
+          '}).catch(fail);' +
+        '})();</script>';
+    } else {
+      body = '<img src="' + S.esc(url) + '" alt="' + name + '">';
+    }
+    var html = '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + name + ' — SAVELY</title><style>' +
+      'html,body{margin:0;min-height:100%;background:#060A09;color:#F2F7F5;font-family:system-ui,sans-serif}' +
+      'body{padding:12px;display:block}img{max-width:100vw;max-height:calc(100vh - 24px);object-fit:contain;margin:auto;display:block}' +
+      'iframe{width:100%;height:calc(100vh - 24px);border:0;background:#fff;border-radius:10px}' +
+      '.status{display:flex;align-items:center;justify-content:center;gap:10px;padding:36px 16px;color:#8D9F98;font-size:14px;text-align:center}' +
+      '.spinner{width:16px;height:16px;border-radius:50%;border:2px solid rgba(52,211,153,.25);border-top-color:#34D399;display:inline-block;animation:spin .8s linear infinite}' +
+      '@keyframes spin{to{transform:rotate(360deg)}}' +
+      '.page{width:fit-content;max-width:100%;margin:0 auto 12px;background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.35)}canvas{display:block;max-width:100%}' +
+      '@media(prefers-reduced-motion:reduce){.spinner{animation:none}}' +
+      '</style></head><body>' + body + '</body></html>';
     var u = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     S._viewUrls.push(u);
     return u;
@@ -1671,6 +1837,7 @@
   };
 
   S.revokeAllDocURLs = function () {
+    if (typeof S.cancelPdfPreview === 'function') S.cancelPdfPreview();
     Object.keys(S._docUrls).forEach(function (id) { S.revokeDocURL(id); });
     (S._viewUrls || []).forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
     S._viewUrls = [];
@@ -1717,16 +1884,16 @@
   };
 
   S.exportBackup = async function () {
-    var omitted = 0;
+    var missing = 0;
     var docs = [];
     for (var i = 0; i < S.state.documents.length; i++) {
       var meta = S.state.documents[i];
       var entry = Object.assign({}, meta);
       try {
         var blob = await S.getBlob(meta.id);
-        if (blob && blob.size <= 8 * 1024 * 1024) entry.data = await S.readFileAsDataURL(blob);
-        else { entry.omitted = true; omitted += 1; }
-      } catch (e) { entry.omitted = true; omitted += 1; }
+        if (blob && blob.size) entry.data = await S.readFileAsDataURL(blob);
+        else { entry.missingFile = true; missing += 1; }
+      } catch (e) { entry.missingFile = true; missing += 1; }
       docs.push(entry);
     }
     var payload = {
@@ -1739,35 +1906,109 @@
     };
     var blobOut = new Blob([JSON.stringify(payload)], { type: 'application/json' });
     S.triggerDownload(blobOut, 'savely-sauvegarde-' + S.todayISO() + '.json');
-    return { count: docs.length, omitted: omitted };
+    if (typeof S.backupMarkDone === 'function') S.backupMarkDone(docs.length);
+    return { count: docs.length, omitted: missing };
   };
 
+  /*
+   * Restauration sûre : on valide tout, on écrit les nouveaux fichiers sous de nouveaux identifiants,
+   * puis on remplace uniquement l’état du compte connecté. Les fichiers des autres comptes ne sont jamais touchés.
+   */
   S.importBackup = async function (file) {
     if (!file) throw new Error('Aucun fichier sélectionné.');
     var text;
     try { text = await file.text(); } catch (e) { throw new Error('Impossible de lire ce fichier.'); }
     var payload;
-    try { payload = JSON.parse(text); } catch (e) { throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.'); }
-    if (!payload || payload.app !== 'SAVELY' || !payload.state) throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.');
+    try { payload = JSON.parse(text); } catch (e2) { throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.'); }
+    if (!payload || payload.app !== 'SAVELY' || !payload.state || typeof payload.state !== 'object') throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.');
+    if (payload.format && Number(payload.format) > 2) throw new Error('Cette sauvegarde vient d’une version plus récente de SAVELY.');
     var incoming = S.normalizeState(payload.state);
     var docsPayload = Array.isArray(payload.documents) ? payload.documents : [];
-    await S.clearBlobs();
-    S.revokeAllDocURLs();
-    var restoredDocs = [];
+    var staged = [];
+    var missing = 0;
+    /* 1) Validation complète, sans aucune écriture. */
     for (var i = 0; i < docsPayload.length; i++) {
       var d = docsPayload[i];
-      if (!d || !d.id) continue;
+      if (!d || typeof d !== 'object' || !d.id) continue;
       var meta = Object.assign({}, d);
-      delete meta.data; delete meta.omitted;
-      restoredDocs.push(meta);
-      if (d.data) {
-        try { await S.putBlob(d.id, S.dataURLToBlob(d.data)); } catch (e) {}
-      }
+      delete meta.data; delete meta.omitted; delete meta.missingFile;
+      meta.id = S.uid('doc');
+      var blob = null;
+      if (typeof d.data === 'string' && d.data) {
+        if (!/^data:[^;,]+;base64,/.test(d.data)) throw new Error('Sauvegarde invalide : un fichier joint est illisible. Aucune donnée n’a été modifiée.');
+        try { blob = S.dataURLToBlob(d.data); } catch (e3) { throw new Error('Sauvegarde invalide : un fichier joint est endommagé. Aucune donnée n’a été modifiée.'); }
+        if (!blob || !blob.size) throw new Error('Sauvegarde invalide : un fichier joint est vide. Aucune donnée n’a été modifiée.');
+        if (blob.size > S.MAX_FILE_BYTES) throw new Error('Sauvegarde refusée : un fichier dépasse la limite de 20 Mo. Aucune donnée n’a été modifiée.');
+        meta.mime = blob.type || meta.mime || 'application/octet-stream';
+        meta.size = blob.size;
+      } else { meta.missingFile = true; missing += 1; }
+      staged.push({ meta: meta, blob: blob });
     }
-    incoming.documents = restoredDocs;
+    /* 2) Écriture des nouveaux fichiers, sous de nouveaux identifiants : rien n’est supprimé pour l’instant. */
+    var written = [];
+    try {
+      for (var j = 0; j < staged.length; j++) {
+        if (!staged[j].blob) continue;
+        await S.putBlob(staged[j].meta.id, staged[j].blob);
+        written.push(staged[j].meta.id);
+      }
+    } catch (e4) {
+      for (var k = 0; k < written.length; k++) { try { await S.deleteBlob(written[k]); } catch (e5) {} }
+      throw new Error('Import interrompu pendant l’écriture des fichiers. Aucune donnée n’a été modifiée.');
+    }
+    /* 3) Bascule de l’état du compte connecté, avec retour arrière si l’enregistrement échoue. */
+    var prevState = S.state;
+    var prevIds = (prevState && Array.isArray(prevState.documents) ? prevState.documents : []).map(function (x) { return x && x.id; }).filter(Boolean);
+    incoming.documents = staged.map(function (x) { return x.meta; });
     S.state = incoming;
-    S.save();
-    return { subs: incoming.subscriptions.length, purchases: incoming.purchases.length, documents: restoredDocs.length };
+    if (!S.save()) {
+      S.state = prevState;
+      for (var m = 0; m < written.length; m++) { try { await S.deleteBlob(written[m]); } catch (e6) {} }
+      throw new Error('Import impossible : le stockage du navigateur est plein. Tes données actuelles sont intactes.');
+    }
+    /* 4) Succès : on efface les anciens fichiers de CE compte, et seulement eux. */
+    S.revokeAllDocURLs();
+    var keep = {};
+    written.forEach(function (id) { keep[id] = true; });
+    for (var n = 0; n < prevIds.length; n++) {
+      if (!keep[prevIds[n]]) { try { await S.deleteBlob(prevIds[n]); } catch (e7) {} }
+    }
+    return { subs: incoming.subscriptions.length, purchases: incoming.purchases.length, documents: staged.length, missing: missing };
+  };
+
+  /* ---------- Rappel de sauvegarde ---------- */
+  S.BACKUP_REMINDER_DAYS = 14;
+  S.backupWho = function () { return (S.account && S.account.id) || 'local'; };
+  S.backupReadMap = function () {
+    try { var o = JSON.parse(localStorage.getItem('savely:backup:v1') || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
+  };
+  S.backupInfo = function () {
+    var rec = S.backupReadMap()[S.backupWho()] || {};
+    return { lastAt: Number(rec.lastAt) || 0, count: Number(rec.count) || 0, documents: Number(rec.documents) || 0 };
+  };
+  S.backupMarkDone = function (docCount) {
+    try {
+      var map = S.backupReadMap();
+      var who = S.backupWho();
+      var prev = map[who] || {};
+      map[who] = { lastAt: Date.now(), count: (Number(prev.count) || 0) + 1, documents: Number(docCount) || 0 };
+      localStorage.setItem('savely:backup:v1', JSON.stringify(map));
+    } catch (e) {}
+  };
+  S.backupReminder = function () {
+    var st = S.state || {};
+    var hasData = (st.subscriptions && st.subscriptions.length) || (st.purchases && st.purchases.length) || (st.documents && st.documents.length) || (st.warranties && st.warranties.length) || (st.returns && st.returns.length) || (st.promos && st.promos.length);
+    if (!hasData) return { due: false };
+    var info = S.backupInfo();
+    var day = 86400000, now = Date.now();
+    if (!info.lastAt) {
+      var ageDays = Math.floor((now - (Number(st.createdAt) || now)) / day);
+      if (ageDays < 3) return { due: false, never: true, days: null, lastAt: 0 };
+      return { due: true, never: true, days: null, cycle: 'never-' + Math.floor(ageDays / S.BACKUP_REMINDER_DAYS), lastAt: 0 };
+    }
+    var days = Math.floor((now - info.lastAt) / day);
+    if (days < S.BACKUP_REMINDER_DAYS) return { due: false, never: false, days: days, lastAt: info.lastAt };
+    return { due: true, never: false, days: days, cycle: 'cycle-' + Math.floor(info.lastAt / (S.BACKUP_REMINDER_DAYS * day)), lastAt: info.lastAt };
   };
 
   S.storageBytes = function () {
@@ -1837,7 +2078,7 @@
         brandHTML('Ton argent, sous contrôle') +
         '<nav class="side-nav" aria-label="Navigation principale">' + sideLinks + '</nav>' +
         '<div class="side-foot">' + sideCard +
-          '<div class="side-note">' + S.icon('lock', 13) + ' Données stockées sur cet appareil</div>' +
+          '<div class="side-note">' + S.icon('lock', 13) + ' <a href="confidentialite.html">Données sur cet appareil · Confidentialité</a></div>' +
         '</div>' +
       '</aside>' +
       '<div class="main">' +
@@ -2701,7 +2942,7 @@
         '<div class="field"><label for="pfCategory">Catégorie</label><select class="select" id="pfCategory">' + S.PUR_CATEGORIES.map(function (c) { return '<option' + (p.category === c ? ' selected' : '') + '>' + S.esc(c) + '</option>'; }).join('') + '</select></div>' +
         '<div class="field span-2"><label for="pfNote">Note <span class="opt">facultatif</span></label><textarea class="textarea" id="pfNote" maxlength="300" placeholder="Ex. numéro de commande, taille, couleur…">' + S.esc(p.note || '') + '</textarea></div>';
     if (!editing) {
-      body += '<div class="field span-2"><label>Ticket ou facture <span class="opt">facultatif</span></label><label class="file-drop"><input id="pfReceipt" type="file" accept="image/*,application/pdf"><span>' + S.icon('upload', 22) + '</span><strong data-file-label>Ajouter un ticket, une facture ou une photo</strong><span>JPG, PNG, WEBP ou PDF · 20 Mo max</span></label><span class="field-error" data-err="file"></span></div>';
+      body += '<div class="field span-2"><label>Ticket ou facture <span class="opt">facultatif</span></label><label class="file-drop"><input id="pfReceipt" type="file" accept="image/*,.heic,.heif,application/pdf"><span>' + S.icon('upload', 22) + '</span><strong data-file-label>Ajouter un ticket, une facture ou une photo</strong><span>JPG, PNG, WEBP ou PDF · 20 Mo max</span></label><span class="field-error" data-err="file"></span></div>';
     } else if (linked) {
       body += '<div class="field span-2"><label>Justificatif lié</label><div class="form-note">' + S.icon('receipt', 16) + '<span>' + S.esc(linked.name) + ' — ' + S.fmtBytes(linked.size) + '</span></div></div>';
     }
@@ -2790,7 +3031,7 @@
       '<div class="panel-head" style="margin-bottom:8px"><div class="panel-title">' + S.icon('receipt', 17) + ' Ticket ou facture</div></div>' +
       (doc
         ? '<a class="row-card" href="documents.html?open=' + encodeURIComponent(doc.id) + '"><span class="stat-ico ico-violet">' + S.icon(doc.mime === 'application/pdf' ? 'file-text' : 'image', 18) + '</span><div class="row-main"><div class="row-title">' + S.esc(doc.name) + '</div><div class="row-sub">' + S.esc(S.DOC_CATEGORIES[doc.category] || 'Document') + ' <span class="sep"></span> ' + S.fmtBytes(doc.size) + '</div></div><span class="row-chev">' + S.icon('chevron-right', 18) + '</span></a>'
-        : '<label class="file-drop"><input id="purDocInput" type="file" accept="image/*,application/pdf"><span>' + S.icon('camera', 23) + '</span><strong>Joindre un ticket ou une facture</strong><span>Photo ou PDF · 20 Mo max</span></label>') +
+        : '<label class="file-drop"><input id="purDocInput" type="file" accept="image/*,.heic,.heif,application/pdf"><span>' + S.icon('camera', 23) + '</span><strong>Joindre un ticket ou une facture</strong><span>Photo ou PDF · 20 Mo max</span></label>') +
       '<div class="divider"></div>' +
       '<div class="small muted" style="margin-bottom:8px">Suite pratique</div>' +
       '<div class="action-row" style="margin-top:0"><a class="btn btn-soft btn-sm" href="garanties.html?new=warranty&product=' + encodeURIComponent(p.name) + '&purchaseDate=' + encodeURIComponent(p.date) + '">' + S.icon('shield', 15) + ' Suivre la garantie</a><a class="btn btn-soft btn-sm" href="garanties.html?new=return&product=' + encodeURIComponent(p.name) + '&purchaseDate=' + encodeURIComponent(p.date) + '">' + S.icon('rotate-ccw', 15) + ' Suivre le retour</a></div>' +
@@ -2841,7 +3082,7 @@
 (function (S) {
   'use strict';
 
-  var initialized = false, query = '', categoryFilter = 'all', pendingOpen = null, pendingNew = false, hydrationToken = 0;
+  var initialized = false, query = '', categoryFilter = 'all', sortMode = 'recent', pendingOpen = null, pendingNew = false, hydrationToken = 0;
 
   function ensureInit() {
     if (initialized) return;
@@ -2856,19 +3097,37 @@
   function clearUrlParams() {
     try { if (location.search) history.replaceState(null, '', location.pathname); } catch (e) {}
   }
+  function byAdded(a, b) { return (b.createdAt || 0) - (a.createdAt || 0); }
   function filtered() {
     var q = S.norm(query);
-    return S.state.documents.filter(function (d) {
+    var list = S.state.documents.filter(function (d) {
       if (categoryFilter !== 'all' && d.category !== categoryFilter) return false;
       if (!q) return true;
-      return S.norm([d.name, d.note, S.DOC_CATEGORIES[d.category]].join(' ')).indexOf(q) >= 0;
-    }).sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+      var amt = d.amount === null || typeof d.amount === 'undefined' ? '' : String(d.amount).replace('.', ',');
+      return S.norm([d.name, d.note, S.DOC_CATEGORIES[d.category], amt].join(' ')).indexOf(q) >= 0;
+    });
+    return list.sort(function (a, b) {
+      if (sortMode === 'date_desc') return String(b.date || '').localeCompare(String(a.date || '')) || byAdded(a, b);
+      if (sortMode === 'date_asc') return String(a.date || '').localeCompare(String(b.date || '')) || byAdded(b, a);
+      if (sortMode === 'amount_desc' || sortMode === 'amount_asc') {
+        var av = a.amount === null || typeof a.amount === 'undefined' || a.amount === '' ? null : Number(a.amount);
+        var bv = b.amount === null || typeof b.amount === 'undefined' || b.amount === '' ? null : Number(b.amount);
+        if (av === null && bv === null) return byAdded(a, b);
+        if (av === null) return 1;
+        if (bv === null) return -1;
+        if (av !== bv) return sortMode === 'amount_desc' ? bv - av : av - bv;
+        return byAdded(a, b);
+      }
+      return byAdded(a, b);
+    });
   }
   function isPdf(d) { return d.mime === 'application/pdf' || /\.pdf$/i.test(d.name || ''); }
 
   function docCard(d) {
     var label = d.category === 'ticket' ? 'Ticket' : d.category === 'facture' ? 'Facture' : 'Autre';
     var cls = d.category === 'ticket' ? 'badge-green' : d.category === 'facture' ? 'badge-blue' : 'badge-gray';
+    var hasAmount = d.amount !== null && typeof d.amount !== 'undefined' && d.amount !== '';
+    var amountHTML = hasAmount ? '<span class="doc-amount">' + S.money(d.amount) + '</span>' : '';
     var thumb;
     if (isPdf(d)) {
       thumb = '<span class="doc-type">' + label + '</span><div class="pdf-ico">' + S.icon('file-text', 34) + '<span>PDF</span></div>';
@@ -2877,7 +3136,7 @@
     }
     return '<button type="button" class="doc-card" data-action="open-doc" data-id="' + S.esc(d.id) + '">' +
       '<div class="doc-thumb" data-doc-thumb="' + S.esc(d.id) + '" data-pdf="' + (isPdf(d) ? '1' : '0') + '">' + thumb + '</div>' +
-      '<div class="doc-info"><div class="doc-name">' + S.esc(d.name) + '</div><div class="doc-meta"><span>' + S.fmtDate(d.date, 'short') + '</span><span>·</span><span>' + S.fmtBytes(d.size) + '</span></div></div>' +
+      '<div class="doc-info"><div class="doc-name">' + S.esc(d.name) + '</div><div class="doc-meta"><span>' + S.fmtDate(d.date, 'short') + '</span><span>·</span><span>' + S.fmtBytes(d.size) + '</span>' + amountHTML + '</div></div>' +
     '</button>';
   }
 
@@ -2897,7 +3156,11 @@
         html += '<div class="toolbar"><div class="search-box"><span>' + S.icon('search', 18) + '</span><input id="docSearch" type="search" placeholder="Rechercher un document, une note…" value="' + S.esc(query) + '" autocomplete="off"><button type="button" class="search-clear" id="docSearchClear"' + (query ? '' : ' hidden') + ' aria-label="Effacer">' + S.icon('x', 16) + '</button></div>' +
           '<div class="chips">' + [['all', 'Tous', docs.length], ['ticket', 'Tickets', count('ticket')], ['facture', 'Factures', count('facture')], ['autre', 'Autres', count('autre')]].map(function (x) {
             return '<button type="button" class="chip' + (categoryFilter === x[0] ? ' active' : '') + '" data-action="doc-category" data-category="' + x[0] + '">' + x[1] + ' · ' + x[2] + '</button>';
-          }).join('') + '</div></div>';
+          }).join('') + '</div></div>' +
+          '<div class="doc-sort-row"><label for="docSort">Trier par</label><select class="select doc-sort" id="docSort" aria-label="Trier les documents">' +
+            [['recent', 'Ajoutés récemment'], ['date_desc', 'Date : plus récent'], ['date_asc', 'Date : plus ancien'], ['amount_desc', 'Montant : plus élevé'], ['amount_asc', 'Montant : plus faible']].map(function (o) {
+              return '<option value="' + o[0] + '"' + (sortMode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+            }).join('') + '</select></div>';
       }
 
       if (!docs.length) {
@@ -2907,7 +3170,7 @@
       } else {
         html += '<div class="doc-grid">' + list.map(docCard).join('') + '</div>';
       }
-      html += '<p class="footer-note">Tes fichiers sont enregistrés dans le stockage privé de ce navigateur. Ils ne sont jamais envoyés sur Internet.</p>';
+      html += '<p class="footer-note">Tes fichiers restent dans le stockage privé de ce navigateur, sur cet appareil. Ils ne sont jamais envoyés sur Internet et ne sont pas chiffrés : toute personne ayant accès à cet appareil et à ce navigateur peut les ouvrir.</p>';
       return html;
     },
     mount: function (view) {
@@ -2916,6 +3179,9 @@
       var clear = view.querySelector('#docSearchClear');
       if (search) search.addEventListener('input', S.debounce(function () { query = search.value; var pos = search.selectionStart; S.refresh(); var next = document.getElementById('docSearch'); if (next) { next.focus(); try { next.setSelectionRange(pos, pos); } catch (e) {} } }, 220));
       if (clear) clear.addEventListener('click', function () { query = ''; S.refresh(); });
+
+      var sortSelect = view.querySelector('#docSort');
+      if (sortSelect) sortSelect.addEventListener('change', function () { sortMode = sortSelect.value; S.refresh(); });
 
       var token = ++hydrationToken;
       S.qsa('[data-doc-thumb]', view).forEach(function (slot) {
@@ -2948,13 +3214,14 @@
   function openUploadSheet() {
     var body =
       '<form id="uploadForm" novalidate autocomplete="off"><div class="form-grid">' +
-        '<div class="field"><label>Fichiers</label><label class="file-drop"><input id="dfFiles" type="file" accept="image/*,application/pdf" multiple><span>' + S.icon('upload', 24) + '</span><strong data-file-label>Choisir des images ou des PDF</strong><span>Tu peux sélectionner plusieurs fichiers ou prendre une photo · 20 Mo max par fichier</span></label><span class="field-error" data-err="files">Choisis au moins un fichier.</span></div>' +
+        '<div class="field"><label>Fichiers</label><label class="file-drop"><input id="dfFiles" type="file" accept="image/*,.heic,.heif,application/pdf" multiple><span>' + S.icon('upload', 24) + '</span><strong data-file-label>Choisir des images ou des PDF</strong><span>Tu peux sélectionner plusieurs fichiers ou prendre une photo · 20 Mo max · HEIC converti automatiquement</span></label><span class="field-error" data-err="files">Choisis au moins un fichier.</span></div>' +
         '<div class="form-grid two">' +
           '<div class="field"><label for="dfCategory">Type de document</label><select class="select" id="dfCategory"><option value="ticket">Ticket de caisse</option><option value="facture">Facture</option><option value="autre">Autre document</option></select></div>' +
           '<div class="field"><label for="dfDate">Date du document</label><input class="input" id="dfDate" type="date" max="' + S.todayISO() + '" value="' + S.todayISO() + '"></div>' +
+          '<div class="field"><label for="dfAmount">Montant <span class="opt">facultatif</span></label><input class="input" id="dfAmount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0,00"></div>' +
         '</div>' +
         '<div class="field"><label for="dfNote">Note commune <span class="opt">facultatif</span></label><input class="input" id="dfNote" type="text" maxlength="200" placeholder="Ex. cours de yoga, garantie TV…"></div>' +
-        '<div class="form-note">' + S.icon('lock', 16) + '<span>Les fichiers restent sur cet appareil. Tu pourras renommer et modifier les informations de chaque document après l’import.</span></div>' +
+        '<div class="form-note">' + S.icon('lock', 16) + '<span>Les fichiers restent sur cet appareil, sans être envoyés ni chiffrés. Tu pourras renommer et modifier les informations de chaque document après l’import.</span></div>' +
       '</div></form>';
     var footer = '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="uploadForm" id="uploadSubmit" class="btn btn-primary">' + S.icon('upload', 16) + ' Enregistrer</button>';
     S.openSheet({
@@ -2976,13 +3243,15 @@
           var category = wrap.querySelector('#dfCategory').value;
           var date = wrap.querySelector('#dfDate').value || S.todayISO();
           var note = wrap.querySelector('#dfNote').value.trim().slice(0, 200);
+          var amount = S.normAmount(wrap.querySelector('#dfAmount').value);
           btn.disabled = true;
           var original = btn.innerHTML;
+          btn.innerHTML = '<span class="spinner"></span> Traitement…';
           var added = 0, errors = [];
           for (var i = 0; i < files.length; i++) {
             var f = files[i];
             try {
-              await S.saveDocumentFile(f, { category: category, date: date, note: note });
+              await S.saveDocumentFile(f, { category: category, date: date, note: note, amount: amount });
               added += 1;
             } catch (err) { errors.push((f.name || 'Fichier') + ' : ' + (err && err.message ? err.message : 'erreur')); }
           }
@@ -3011,6 +3280,7 @@
       '<div class="meta-grid">' +
         '<div class="meta-box"><span>Type</span><strong>' + S.esc(S.DOC_CATEGORIES[d.category] || 'Document') + '</strong></div>' +
         '<div class="meta-box"><span>Date du document</span><strong>' + S.fmtDate(d.date) + '</strong></div>' +
+        '<div class="meta-box"><span>Montant</span><strong>' + (d.amount !== null && typeof d.amount !== 'undefined' && d.amount !== '' ? S.money(d.amount) : 'Non renseigné') + '</strong></div>' +
         '<div class="meta-box"><span>Format</span><strong>' + (isPdf(d) ? 'PDF' : 'Image') + ' · ' + S.fmtBytes(d.size) + '</strong></div>' +
         '<div class="meta-box"><span>Ajouté le</span><strong>' + S.fmtDate(S.toISO(d.createdAt ? new Date(d.createdAt) : new Date())) + '</strong></div>' +
       '</div>' +
@@ -3036,7 +3306,11 @@
           if (typeof S.docViewerURL === 'function') openLink.href = S.docViewerURL(d, url); else openLink.href = url;
           dlLink.href = url;
           if (isPdf(d)) {
-            box.innerHTML = '<iframe id="docFrame" src="' + url + '" title="' + S.esc(d.name) + '"></iframe>';
+            S.renderPdfPages(box, url).catch(function () {
+              if (!box.isConnected) return;
+              box.classList.remove('pdf-mode');
+              box.innerHTML = '<iframe id="docFrame" src="' + url + '" title="' + S.esc(d.name) + '"></iframe>';
+            });
           } else {
             box.innerHTML = '';
             var img = document.createElement('img');
@@ -3064,6 +3338,7 @@
         '<div class="form-grid two">' +
           '<div class="field"><label for="dmCategory">Type</label><select class="select" id="dmCategory">' + Object.keys(S.DOC_CATEGORIES).map(function (k) { return '<option value="' + k + '"' + (d.category === k ? ' selected' : '') + '>' + S.esc(S.DOC_CATEGORIES[k]) + '</option>'; }).join('') + '</select></div>' +
           '<div class="field"><label for="dmDate">Date du document</label><input class="input" id="dmDate" type="date" max="' + S.todayISO() + '" value="' + S.esc(d.date) + '"></div>' +
+          '<div class="field"><label for="dmAmount">Montant <span class="opt">facultatif</span></label><input class="input" id="dmAmount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0,00" value="' + (d.amount !== null && typeof d.amount !== 'undefined' ? S.esc(d.amount) : '') + '"></div>' +
         '</div>' +
         '<div class="field"><label for="dmPurchase">Achat lié <span class="opt">facultatif</span></label><select class="select" id="dmPurchase"><option value="">Aucun achat lié</option>' + purchases.map(function (p) { return '<option value="' + S.esc(p.id) + '"' + (d.purchaseId === p.id ? ' selected' : '') + '>' + S.esc(p.name) + ' · ' + S.fmtDate(p.date) + ' · ' + S.money(p.amount) + '</option>'; }).join('') + '</select></div>' +
         '<div class="field"><label for="dmNote">Note <span class="opt">facultatif</span></label><textarea class="textarea" id="dmNote" maxlength="300">' + S.esc(d.note || '') + '</textarea></div>' +
@@ -3083,6 +3358,7 @@
           d.name = name.slice(0, 120);
           d.category = wrap.querySelector('#dmCategory').value;
           d.date = S.parseISO(dateEl.value) && dateEl.value <= S.todayISO() ? dateEl.value : d.date;
+          d.amount = S.normAmount(wrap.querySelector('#dmAmount').value);
           d.purchaseId = wrap.querySelector('#dmPurchase').value || null;
           d.note = wrap.querySelector('#dmNote').value.trim().slice(0, 300);
           S.save();
@@ -3107,7 +3383,7 @@
     S.toast('Document supprimé.');
   };
   S.actions['doc-category'] = function (el) { categoryFilter = el.getAttribute('data-category'); S.refresh(); };
-  S.actions['reset-doc-filters'] = function () { query = ''; categoryFilter = 'all'; S.refresh(); };
+  S.actions['reset-doc-filters'] = function () { query = ''; categoryFilter = 'all'; sortMode = 'recent'; S.refresh(); };
 })(window.SAVELY = window.SAVELY || {});
 
 /* SAVELY 2 — garanties et retours : suivi des dates limites */
@@ -3634,7 +3910,8 @@
     return: { icon: 'rotate-ccw', cls: 'ico-pink', label: 'Retour' },
     promo: { icon: 'tag', cls: 'ico-violet', label: 'Offre' },
     saving: { icon: 'piggy-bank', cls: 'ico-blue', label: 'Économie' },
-    document: { icon: 'receipt', cls: 'ico-blue', label: 'Document' }
+    document: { icon: 'receipt', cls: 'ico-blue', label: 'Document' },
+    backup: { icon: 'download', cls: 'ico-emerald', label: 'Sauvegarde' }
   };
 
   S.deviceNotify = function (n) {
@@ -3696,6 +3973,14 @@
       if (ps.key === 'soon') add('promo:' + p.id + ':' + p.expires, 'promo', 'Offre qui expire bientôt : ' + p.title, 'Elle se termine ' + S.relativeDay(p.expires) + ' (' + S.fmtDate(p.expires) + ')' + (p.code ? '. Code : ' + p.code : '') + '.', 'promotions.html?open=' + encodeURIComponent(p.id), p.id);
     });
 
+    if (typeof S.backupReminder === 'function') {
+      var br = S.backupReminder();
+      if (br.due) {
+        var btxt = br.never ? 'Tu n’as encore jamais exporté de sauvegarde. Exporte-la pour pouvoir retrouver tes données si ce navigateur est effacé.' : 'Ta dernière sauvegarde date de ' + br.days + ' jours. Pense à en exporter une nouvelle pour protéger tes données.';
+        add('backup:' + br.cycle, 'backup', 'Pense à sauvegarder tes données', btxt, 'parametres.html', '');
+      }
+    }
+
     /* Retire les rappels automatiques devenus obsolètes (ex. paiement déjà avancé). */
     st.notifications = st.notifications.filter(function (n) {
       if (!n || !n.key) return true;
@@ -3739,7 +4024,7 @@
 
       if (all.length) {
         html += '<div class="chips" style="margin-bottom:15px">' + [
-          ['all', 'Toutes', all.length], ['unread', 'Non lues', unread], ['payment', 'Paiements', count('payment')], ['warranty', 'Garanties', count('warranty')], ['return', 'Retours', count('return')], ['promo', 'Offres', count('promo')], ['saving', 'Économies', count('saving')]
+          ['all', 'Toutes', all.length], ['unread', 'Non lues', unread], ['payment', 'Paiements', count('payment')], ['warranty', 'Garanties', count('warranty')], ['return', 'Retours', count('return')], ['promo', 'Offres', count('promo')], ['saving', 'Économies', count('saving')], ['backup', 'Sauvegardes', count('backup')]
         ].map(function (x) { return '<button type="button" class="chip' + (filter === x[0] ? ' active' : '') + '" data-action="notif-filter" data-filter="' + x[0] + '">' + x[1] + ' · ' + x[2] + '</button>'; }).join('') + '</div>';
       }
 
@@ -3812,6 +4097,7 @@
       var st = S.state;
       var docsBytes = st.documents.reduce(function (a, d) { return a + (Number(d.size) || 0); }, 0);
       var installed = S.isStandalone();
+      var binfo = typeof S.backupInfo === 'function' ? S.backupInfo() : { lastAt: 0 };
       var html = '<div class="page-head"><div><div class="eyebrow">Mon application</div><h1 class="page-title">Paramètres</h1><p class="page-sub">Ton profil, tes rappels, l’installation et la gestion complète de tes données locales.</p></div></div>';
 
       html += '<div class="settings-grid">';
@@ -3838,7 +4124,9 @@
         '<div class="kv"><span>Abonnements</span><span>' + st.subscriptions.length + '</span></div><div class="kv"><span>Achats</span><span>' + st.purchases.length + '</span></div><div class="kv"><span>Documents</span><span>' + st.documents.length + ' · ' + S.fmtBytes(docsBytes) + '</span></div><div class="kv"><span>Garanties / retours</span><span>' + st.warranties.length + ' / ' + st.returns.length + '</span></div><div class="kv"><span>Offres</span><span>' + st.promos.length + '</span></div>' +
         '<div class="divider"></div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" data-action="export-backup">' + S.icon('download', 15) + ' Exporter la sauvegarde</button><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Importer<input id="importInput" type="file" accept=".json,application/json" hidden></label><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-subs">' + S.icon('download', 15) + ' Abonnements CSV</button><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-purchases">' + S.icon('download', 15) + ' Achats CSV</button></div>' +
-        '<p class="tiny muted" style="margin-top:9px;line-height:1.55">La sauvegarde est un fichier JSON que tu gardes où tu veux. Les documents de plus de 8 Mo ne sont pas inclus dans le JSON.</p>' +
+        '<p class="tiny muted" style="margin-top:9px;line-height:1.55">La sauvegarde est un fichier JSON que tu gardes où tu veux. Elle inclut tous tes documents (fichiers jusqu’à 20 Mo compris) et n’est pas chiffrée : conserve-la dans un endroit sûr.</p>' +
+        '<div class="backup-status">' + S.icon('download', 15) + '<span>' + (binfo.lastAt ? 'Dernière sauvegarde : ' + S.fmtDate(S.toISO(new Date(binfo.lastAt)), 'long') : 'Aucune sauvegarde exportée pour ce compte.') + ' · rappel après 14 jours sans export.</span></div>' +
+        '<p class="tiny muted" style="margin-top:8px;line-height:1.55"><a class="privacy-link" href="confidentialite.html">Confidentialité & données : ce qui reste sur cet appareil, ce qui passe par EmailJS ou Google</a></p>' +
         '<div class="divider"></div>' +
         '<button type="button" class="btn btn-danger btn-block" data-action="reset-all">' + S.icon('trash', 16) + ' Effacer toutes mes données</button>' +
       '</section>';
@@ -3850,7 +4138,7 @@
         '<div class="form-note" style="margin-top:10px">' + S.icon('info', 16) + '<span>SAVELY respecte aussi automatiquement le réglage « réduire les animations » de ton téléphone ou de ton ordinateur.</span></div></section>';
 
       /* À propos */
-      html += '<section class="settings-card"><h3>' + S.icon('info', 18) + ' À propos</h3><div class="about-line"><span>Application</span><strong>SAVELY ' + S.APP_VERSION + '</strong></div><div class="about-line"><span>Mode</span><strong>100 % local, installable, hors ligne</strong></div><div class="about-line"><span>Compte</span><strong>Local, sécurisé, ou via Google</strong></div><div class="about-line"><span>Données envoyées</span><strong>Aucune</strong></div><p class="small muted" style="margin-top:12px;line-height:1.6">SAVELY réunit tes abonnements, achats, tickets, factures, garanties et retours dans une application rapide et discrète. Tes informations sont enregistrées dans le stockage privé de ce navigateur : personne d’autre n’y a accès.</p></section>';
+      html += '<section class="settings-card"><h3>' + S.icon('info', 18) + ' À propos</h3><div class="about-line"><span>Application</span><strong>SAVELY ' + S.APP_VERSION + '</strong></div><div class="about-line"><span>Mode</span><strong>Local, installable, hors ligne</strong></div><div class="about-line"><span>Compte</span><strong>Local (PBKDF2) ou Google</strong></div><div class="about-line"><span>Services externes</span><strong>EmailJS (code e-mail), Google (connexion), GitHub Pages (hébergement)</strong></div><p class="small muted" style="margin-top:12px;line-height:1.6">SAVELY réunit tes abonnements, achats, tickets, factures, garanties et retours. Tes données et tes fichiers sont enregistrés dans le stockage de ce navigateur, sur cet appareil : ils ne sont pas chiffrés et ne sont jamais envoyés à un serveur SAVELY. <a class="privacy-link" href="confidentialite.html">Lire la page Confidentialité & données</a>.</p></section>';
 
       html += '</div><p class="footer-note">SAVELY ' + S.APP_VERSION + ' · Fait pour être utilisé au quotidien, sur mobile comme sur ordinateur.</p>';
       return html;
@@ -3919,14 +4207,14 @@
       if (importInput) importInput.addEventListener('change', async function () {
         var file = importInput.files && importInput.files[0];
         if (!file) return;
-        var ok = await S.confirm({ title: 'Importer cette sauvegarde ?', text: 'Toutes les données actuelles de SAVELY sur cet appareil seront remplacées par le contenu du fichier « ' + S.esc(file.name) + ' ».', confirmLabel: 'Importer et remplacer', danger: true });
+        var ok = await S.confirm({ title: 'Importer cette sauvegarde ?', text: 'Les données du compte connecté sur cet appareil seront remplacées par le contenu du fichier « ' + S.esc(file.name) + ' ». Les autres comptes et leurs fichiers ne seront pas modifiés. En cas d’échec, tes données actuelles restent intactes.', confirmLabel: 'Importer et remplacer', danger: true });
         if (!ok) { importInput.value = ''; return; }
         try {
           var res = await S.importBackup(file);
           S.generateNotifications();
           S.renderShell();
           S.renderCurrent();
-          S.toast('Sauvegarde importée : ' + res.subs + ' abonnements, ' + res.purchases + ' achats, ' + res.documents + ' documents.');
+          S.toast('Sauvegarde importée : ' + res.subs + ' abonnements, ' + res.purchases + ' achats, ' + res.documents + ' documents' + (res.missing ? ' · ' + res.missing + ' fichier' + (res.missing > 1 ? 's' : '') + ' absent' + (res.missing > 1 ? 's' : '') : '') + '.');
         } catch (e2) { S.toast(e2 && e2.message ? e2.message : 'Import impossible.', 'error'); }
         importInput.value = '';
       });
@@ -3962,15 +4250,16 @@
   S.actions['export-backup'] = async function () {
     try {
       var res = await S.exportBackup();
-      S.toast('Sauvegarde exportée' + (res.count ? ' · ' + res.count + ' ' + S.plural(res.count, 'document', 'documents') + (res.omitted ? ', ' + res.omitted + ' trop volumineux omis' : '') : '') + '.');
+      S.toast('Sauvegarde exportée' + (res.count ? ' · ' + res.count + ' ' + S.plural(res.count, 'document', 'documents') + (res.omitted ? ' · ' + res.omitted + ' fichier' + (res.omitted > 1 ? 's' : '') + ' introuvable' + (res.omitted > 1 ? 's' : '') : '') : '') + '.');
     } catch (e) { S.toast('Export impossible : ' + (e && e.message ? e.message : 'erreur inconnue'), 'error'); }
   };
 
   S.actions['reset-all'] = async function () {
     var ok = await S.confirm({ title: 'Effacer toutes les données ?', text: 'Abonnements, achats, documents, garanties, retours, offres et notifications seront définitivement supprimés de cet appareil. Cette action est irréversible.', confirmLabel: 'Tout effacer', danger: true, requireText: 'SUPPRIMER' });
     if (!ok) return;
-    try { await S.clearBlobs(); } catch (e) {}
     S.revokeAllDocURLs();
+    var ownDocs = (S.state.documents || []).map(function (d) { return d && d.id; }).filter(Boolean);
+    for (var di = 0; di < ownDocs.length; di++) { try { await S.deleteBlob(ownDocs[di]); } catch (e0) {} }
     try {
       localStorage.removeItem(S.activeStorageKey || S.STORAGE_KEY);
       localStorage.removeItem(S.OLD_SUBS_KEY);
