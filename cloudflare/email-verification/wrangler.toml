@@ -1,0 +1,22 @@
+name = "savely-email-verify"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[observability]
+enabled = true
+
+# Créer le namespace avec : wrangler kv namespace create OTP_KV
+# puis remplacer l’identifiant ci-dessous.
+[[kv_namespaces]]
+binding = "OTP_KV"
+id = "107a184725da4430989a5d3d709dae57"
+
+[vars]
+ALLOWED_ORIGINS = "https://dev-app91.github.io"
+EMAILJS_SERVICE_ID = "service_qm0hgbm"
+EMAILJS_TEMPLATE_ID = "template_yi2w58i"
+EMAILJS_PUBLIC_KEY = "A0T2u6a5GQxQhLbE5"
+
+# Secrets à définir avec wrangler secret put (jamais dans ce fichier) :
+#   OTP_PEPPER
+#   EMAILJS_PRIVATE_KEY

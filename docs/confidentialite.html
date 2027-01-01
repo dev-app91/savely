@@ -6,15 +6,15 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#060A09">
 <title>Confidentialité & données — SAVELY</title>
-<meta name="description" content="Ce que SAVELY garde sur ton appareil, ce qui passe par EmailJS et Google, et la solution de vérification e-mail côté serveur proposée.">
+<meta name="description" content="Ce que SAVELY garde sur ton appareil, ce qui passe par Cloudflare, EmailJS et Google, et comment la vérification e-mail est protégée côté serveur.">
 <meta property="og:title" content="Confidentialité & données — SAVELY">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="fr_FR">
-<link rel="manifest" href="./manifest.webmanifest?v=3.1.0">
+<link rel="manifest" href="./manifest.webmanifest?v=3.2.0">
 <link rel="icon" href="./favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./assets/app.css?v=3.1.0">
+<link rel="stylesheet" href="./assets/app.css?v=3.2.0">
 <style>
 .legal-wrap{max-width:820px;margin:0 auto;padding:26px 18px 60px}
 .legal-top{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:24px}
@@ -62,7 +62,7 @@
   <div class="legal-grid">
     <div class="legal-kpi"><strong>Sur ton appareil</strong><span>Comptes, abonnements, achats, documents, garanties, retours et réglages.</span></div>
     <div class="legal-kpi"><strong>Fichiers non chiffrés</strong><span>Tes tickets, factures et PDF restent dans le stockage du navigateur, sans chiffrement.</span></div>
-    <div class="legal-kpi"><strong>Hors de ton appareil</strong><span>EmailJS pour le code d’inscription, Google si tu utilises « Continuer avec Google », GitHub Pages pour l’hébergement.</span></div>
+    <div class="legal-kpi"><strong>Hors de ton appareil</strong><span>Cloudflare vérifie le code d’inscription, EmailJS l’expédie, Google sert si tu utilises « Continuer avec Google », GitHub Pages héberge le site.</span></div>
     <div class="legal-kpi"><strong>Pas de pistage</strong><span>Aucune publicité, aucun outil de statistiques, aucun revendeur de données.</span></div>
   </div>
 
@@ -85,9 +85,14 @@
       <thead><tr><th>Service</th><th>Quand</th><th>Ce qui est transmis</th></tr></thead>
       <tbody>
         <tr>
-          <td><strong>EmailJS</strong><br><span class="legal-badge">e-mail</span></td>
+          <td><strong>Cloudflare Workers &amp; KV</strong><br><span class="legal-badge">vérification</span></td>
           <td>À la création d’un compte par e-mail et lors d’un renvoi de code.</td>
-          <td>Ton adresse e-mail, ton prénom et le code de vérification à 6 chiffres, pour que EmailJS expédie l’e-mail. La clé publique EmailJS est intégrée au site.</td>
+          <td>Ton adresse e-mail, ton prénom, le code à 6 chiffres (reçu puis aussitôt haché) et ton adresse IP pour limiter les abus. Cloudflare KV ne garde que l’empreinte du code pendant 10 minutes ; aucun abonnement, achat ou fichier ne lui est envoyé.</td>
+        </tr>
+        <tr>
+          <td><strong>EmailJS</strong><br><span class="legal-badge">e-mail</span></td>
+          <td>À la création d’un compte par e-mail et lors d’un renvoi de code, appelé par le Worker Cloudflare.</td>
+          <td>Ton adresse e-mail, ton prénom et le code de vérification à 6 chiffres, pour qu’EmailJS expédie l’e-mail. La clé privée EmailJS reste dans les secrets Cloudflare ; elle n’est jamais présente dans le navigateur.</td>
         </tr>
         <tr>
           <td><strong>Google Identity Services</strong><br><span class="legal-badge">connexion</span></td>
@@ -104,41 +109,26 @@
     <p style="margin-top:11px">Ces services ont leurs propres politiques de confidentialité. SAVELY n’a aucun autre traceur, aucune publicité et aucun outil de mesure d’audience.</p>
   </section>
 
-  <section class="legal-card legal-warn">
-    <h2>3. Vérification de l’e-mail : ce qui est fait aujourd’hui</h2>
-    <p>Le code à 6 chiffres est <strong>généré dans ton navigateur</strong>, envoyé par EmailJS, puis <strong>vérifié dans ton navigateur</strong>. C’est une protection contre les erreurs de saisie et les inscriptions fantômes simples, mais ce n’est pas une vérification forte côté serveur.</p>
+  <section class="legal-card legal-good">
+    <h2>3. Vérification de l’e-mail : comment ça marche aujourd’hui</h2>
+    <p>Depuis SAVELY 3.2.0, le code à 6 chiffres est <strong>créé et vérifié par un Cloudflare Worker</strong>, et non plus par ton navigateur. Le Worker stocke seulement une empreinte (HMAC) du code dans Cloudflare KV, avec une expiration de 10 minutes et un compteur de tentatives.</p>
     <ul>
-      <li>Comme la clé publique EmailJS est présente dans le code du site, une personne technique peut appeler le même service d’envoi.</li>
-      <li>Le contrôle du code étant fait par le navigateur, quelqu’un qui modifie le JavaScript ou ouvre la console peut contourner l’étape.</li>
-      <li>Il n’y a pas de base de comptes sur un serveur : ton compte et tes données restent locaux.</li>
+      <li>Le code n’est jamais écrit dans le stockage du navigateur, et la clé privée EmailJS reste dans les secrets Cloudflare : elle n’est pas dans le site.</li>
+      <li>Le Worker limite les demandes (30 secondes entre deux envois, 3 envois par 10 minutes et par adresse, 20 par 10 minutes et par IP), puis supprime le code après 5 essais ratés ou après son utilisation.</li>
+      <li>Quand le code est validé, le Worker renvoie un jeton signé de courte durée (5 minutes) comme preuve de vérification. Ton compte, tes abonnements, achats et fichiers restent ensuite stockés uniquement sur cet appareil.</li>
     </ul>
   </section>
 
   <section class="legal-card">
-    <h2>4. Solution côté serveur proposée — pas encore installée</h2>
-    <p>Pour que la vérification de l’e-mail devienne une vraie preuve de possession de l’adresse, il faut un service en ligne qui garde le secret et prenne la décision. Voici ce que je propose, <strong>sans l’avoir installé</strong> :</p>
-    <h3>Ce qu’il faudrait installer</h3>
+    <h2>4. Ce que le serveur protège — et ce qu’il ne fait pas</h2>
+    <p>Ce dispositif empêche qu’un code soit fabriqué ou contourné dans le navigateur pour une inscription ordinaire : seul le Worker peut créer et valider un code, et il applique lui-même les limites et les tentatives.</p>
     <ul>
-      <li><strong>Une fonction serveur</strong> : par exemple une Edge Function Supabase, un Cloudflare Worker ou une fonction Vercel/Netlify.</li>
-      <li><strong>Un stockage temporaire des codes</strong> : table Postgres/Supabase ou KV, avec le code haché (jamais en clair), sa date d’expiration et un compteur de tentatives.</li>
-      <li><strong>Un fournisseur d’e-mail côté serveur</strong> : Resend, Brevo, Postmark, ou EmailJS appelé avec une clé privée. La clé secrète reste dans les variables d’environnement du serveur, jamais dans le navigateur.</li>
-      <li><strong>Un domaine expéditeur vérifié</strong> (par exemple un sous-domaine ou un domaine possédé par l’éditeur) pour que les e-mails ne partent pas en spam et respectent les règles des fournisseurs.</li>
+      <li><strong>Ce qu’il prouve</strong> : la personne qui crée le compte a reçu un code à l’adresse indiquée et l’a saisi dans le délai. Le navigateur ne peut pas obtenir de jeton sans passer par le Worker.</li>
+      <li><strong>Ce qu’il ne change pas</strong> : SAVELY n’a pas de base de comptes centrale. Une personne qui modifie le JavaScript de son propre navigateur peut toujours créer un compte local, mais elle n’obtient pas de vérification serveur valide. La vérification protège la création de compte via SAVELY, pas l’accès aux données déjà présentes sur un appareil.</li>
+      <li><strong>Dépendances</strong> : Cloudflare Workers/KV, EmailJS et GitHub Pages doivent rester disponibles pour les nouvelles inscriptions. Les paliers gratuits peuvent être limités ou suspendus.</li>
+      <li><strong>Données techniques</strong> : le Worker traite l’adresse e-mail, le prénom, le code haché et l’adresse IP pour la limite de fréquence ; Cloudflare et EmailJS peuvent conserver des journaux techniques habituels.</li>
     </ul>
-    <h3>Comment ça marcherait</h3>
-    <ul>
-      <li><code>POST /send-code</code> : le serveur valide l’adresse, applique une limite de fréquence (par exemple 3 demandes par 10 minutes et par adresse/IP), génère un code aléatoire sécurisé, enregistre son empreinte avec une expiration de 10 minutes, puis envoie l’e-mail.</li>
-      <li><code>POST /verify-code</code> : le serveur compare le code reçu à l’empreinte, vérifie l’expiration et les tentatives (5 maximum), puis renvoie un jeton signé de courte durée. Le navigateur utilise ce jeton pour finaliser la création du compte local.</li>
-      <li>Le code n’est plus généré ni conservé dans le navigateur. La clé EmailJS publique disparaît du code client.</li>
-    </ul>
-    <h3>Ce que cela demande concrètement</h3>
-    <ul>
-      <li>Créer un compte sur la plateforme choisie et y déployer la fonction (opération technique, quelques fichiers).</li>
-      <li>Renseigner les secrets (clé API e-mail, URL de la base) dans la plateforme, pas dans le dépôt GitHub.</li>
-      <li>Vérifier le domaine expéditeur et autoriser l’origine <code>https://dev-app91.github.io</code>.</li>
-      <li>Mettre à jour le client SAVELY, tester les limites et les erreurs, puis modifier cette page.</li>
-      <li>Prévoir la maintenance : les paliers gratuits suffisent en général pour un usage personnel, mais un compte peut être suspendu ou limité, et le service doit rester en ligne pour les nouvelles inscriptions.</li>
-    </ul>
-    <p><strong>Tant que ce backend n’est pas déployé, SAVELY reste dans le mode décrit au point 3.</strong> Je ne l’installe pas sans ton accord.</p>
+    <p>Cette page décrit une version de travail : elle est à me faire relire avant diffusion officielle, en particulier les mentions sur Cloudflare, EmailJS et Google.</p>
   </section>
 
   <section class="legal-card">
@@ -146,13 +136,13 @@
     <ul>
       <li><strong>Exporter</strong> : dans Paramètres → Mes données, tu peux télécharger une sauvegarde complète de ton compte.</li>
       <li><strong>Supprimer</strong> : tu peux supprimer un document, vider les données du compte connecté ou supprimer ton compte local. Cela efface aussi ses fichiers de cet appareil.</li>
-      <li><strong>Aucun serveur</strong> : il n’existe pas de copie de tes données chez SAVELY à supprimer. Les journaux techniques de GitHub Pages et les e-mails envoyés via EmailJS dépendent de ces services.</li>
+      <li><strong>Pas de copie de tes données</strong> : il n’existe pas de sauvegarde de tes abonnements, achats ou fichiers chez SAVELY. Le Worker Cloudflare ne conserve qu’une empreinte temporaire du code d’inscription ; les journaux techniques de Cloudflare, GitHub Pages et EmailJS dépendent de ces services.</li>
       <li><strong>Question ou demande</strong> : écris à <a href="mailto:lefou91310@gmail.com">lefou91310@gmail.com</a>.</li>
     </ul>
   </section>
 
-  <p class="legal-note">Version de travail à relire par l’éditeur avant diffusion officielle. Cette page décrit le fonctionnement de SAVELY 3.1.0 au 1<sup>er</sup> janvier 2027 ; elle ne remplace pas la politique de confidentialité propre à EmailJS, Google ou GitHub.</p>
-  <p class="legal-foot"><a href="./">Retour à SAVELY</a> · SAVELY 3.1.0</p>
+  <p class="legal-note">Version de travail à me faire relire avant diffusion officielle. Cette page décrit le fonctionnement de SAVELY 3.2.0 au 1<sup>er</sup> janvier 2027 ; elle ne remplace pas les politiques de confidentialité propres à Cloudflare, EmailJS, Google ou GitHub.</p>
+  <p class="legal-foot"><a href="./">Retour à SAVELY</a> · SAVELY 3.2.0</p>
 </main>
 </body>
 </html>

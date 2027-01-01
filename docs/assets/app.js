@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.1.0';
+  S.APP_VERSION = '3.2.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -647,8 +647,8 @@
   S.SESSION_KEY = 'savely:session:v1';
   S.actions = S.actions || {};
   var PBKDF2_ITERATIONS = 180000;
-  S.MAIL_CONFIG = { serviceId: 'service_qm0hgbm', templateId: 'template_yi2w58i', publicKey: 'A0T2u6a5GQxQhLbE5' };
-  var MAIL_ENDPOINT = 'https://api.emailjs.com/api/v1.0/email/send';
+  /* Vérification e-mail côté serveur : Cloudflare Worker + KV + EmailJS avec clé privée. */
+  S.VERIFY_ENDPOINT = 'https://savely-email-verify.mahe-savely.workers.dev';
 
   function readJSON(key, fallback) {
     try {
@@ -689,44 +689,48 @@
     window.crypto.getRandomValues(a);
     return b64(a);
   }
-  function mailConfigured() {
-    var c = S.MAIL_CONFIG || {};
-    return !!(c.serviceId && c.templateId && c.publicKey);
-  }
-
-  S.verificationCode = function () {
-    var a = new Uint32Array(1);
-    if (!(window.crypto && window.crypto.getRandomValues)) throw new Error('Génération sécurisée du code indisponible sur ce navigateur.');
-    window.crypto.getRandomValues(a);
-    return String(a[0] % 1000000).padStart(6, '0');
+  /* ---------- Vérification e-mail côté serveur (Cloudflare Worker + KV + EmailJS) ---------- */
+  S.serverVerificationEnabled = function () {
+    return typeof S.VERIFY_ENDPOINT === 'string' && (/^https:\/\//.test(S.VERIFY_ENDPOINT) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(S.VERIFY_ENDPOINT));
   };
 
-  S.sendVerificationEmail = async function (email, name, code) {
-    if (!mailConfigured()) throw new Error('Le service d’envoi d’e-mails n’est pas configuré.');
-    var payload = {
-      service_id: S.MAIL_CONFIG.serviceId,
-      template_id: S.MAIL_CONFIG.templateId,
-      user_id: S.MAIL_CONFIG.publicKey,
-      template_params: { to_email: email, email: email, name: name, to_name: name, code: code, passcode: code, time: '15 minutes' }
-    };
-    var res;
-    try {
-      res = await fetch(MAIL_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+  function verificationRequest(path, payload) {
+    var base = String(S.VERIFY_ENDPOINT || '').replace(/\/+$/, '');
+    return fetch(base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    }).then(function (res) {
+      return res.text().then(function (txt) {
+        var data = {};
+        try { data = txt ? JSON.parse(txt) : {}; } catch (e) {}
+        if (!res.ok || !data.ok) {
+          var err = new Error(data.message || 'Le service de vérification a refusé la demande. Réessaie dans un instant.');
+          err.code = data.error || 'server_error';
+          err.remaining = data.remaining;
+          err.retryAfter = data.retryAfter;
+          err.status = res.status;
+          throw err;
+        }
+        return data;
       });
-    } catch (e) {
-      throw new Error('Impossible de joindre le service d’envoi. Vérifie ta connexion Internet puis réessaie.');
-    }
-    if (!res.ok) {
-      var detail = '';
-      try { detail = (await res.text()).slice(0, 180); } catch (e2) {}
-      console.warn('SAVELY mail error', res.status, detail);
-      if (res.status === 429) throw new Error('Trop d’e-mails envoyés pour le moment. Réessaie dans quelques minutes.');
-      throw new Error('L’e-mail de vérification n’a pas pu être envoyé. Vérifie l’adresse e-mail puis réessaie.');
-    }
-    return true;
+    }, function () {
+      throw new Error('Impossible de joindre le service de vérification. Vérifie ta connexion Internet puis réessaie.');
+    });
+  }
+
+  /* Demande un code : il est créé et envoyé uniquement par le Worker. */
+  S.sendVerificationCode = async function (email, name) {
+    if (!S.serverVerificationEnabled()) throw new Error('Le service de vérification n’est pas configuré. Réessaie plus tard.');
+    var data = await verificationRequest('/send-code', { email: email, name: name });
+    return { server: true, code: null, expiresIn: Number(data.expiresIn) || 600, resendIn: Number(data.resendIn) || 30 };
+  };
+
+  /* Vérifie le code auprès du Worker. */
+  S.verifyEmailCode = async function (email, code) {
+    if (!S.serverVerificationEnabled()) throw new Error('Le service de vérification n’est pas configuré. Réessaie plus tard.');
+    var data = await verificationRequest('/verify-code', { email: email, code: code });
+    return { server: true, ok: true, token: data.token || '', expiresIn: Number(data.expiresIn) || 300 };
   };
 
 
@@ -1180,9 +1184,10 @@
             btn.innerHTML = '<span class="spinner"></span> Préparation du compte…';
             var prep = await S.accountsPrepare({ name: name, email: email, password: pwd, currency: cur });
             btn.innerHTML = '<span class="spinner"></span> Envoi du code…';
-            var code = S.verificationCode();
-            await S.sendVerificationEmail(prep.acc.email, prep.acc.name, code);
-            S._pendingSignup = { prep: prep, code: code, expiresAt: Date.now() + 15 * 60 * 1000, attempts: 0, sentAt: Date.now(), resendAt: Date.now() + 30000, email: prep.acc.email, name: prep.acc.name, currency: cur };
+            var sent = await S.sendVerificationCode(prep.acc.email, prep.acc.name);
+            var ttlSec = sent.expiresIn || (sent.server ? 600 : 900);
+            var resendSec = sent.resendIn || 30;
+            S._pendingSignup = { prep: prep, code: sent.code || null, server: !!sent.server, expiresIn: ttlSec, resendIn: resendSec, expiresAt: Date.now() + ttlSec * 1000, attempts: 0, sentAt: Date.now(), resendAt: Date.now() + resendSec * 1000, email: prep.acc.email, name: prep.acc.name, currency: cur };
             renderVerifyStep();
           } catch (err) {
             btn.disabled = false; btn.innerHTML = original;
@@ -1205,7 +1210,7 @@
           '<div class="auth-error" id="verifyError" role="alert" hidden></div>' +
           '<button type="submit" class="btn btn-primary btn-block auth-submit">' + S.icon('shield-check', 17) + ' Vérifier et créer mon compte</button>' +
         '</form>' +
-        '<div class="otp-meta" id="verifyHint">' + S.icon('clock', 13) + '<span>Code valable 15 minutes. Vérifie aussi tes courriers indésirables.</span></div>' +
+        '<div class="otp-meta" id="verifyHint">' + S.icon('clock', 13) + '<span>Code valable ' + Math.max(1, Math.round((pending.expiresIn || 900) / 60)) + ' minutes. Vérifie aussi tes courriers indésirables.</span></div>' +
         '<div class="otp-actions"><button type="button" class="link-btn" id="resendCode">Renvoyer le code</button><span class="sep-dot">•</span><button type="button" class="link-btn" id="changeSignup">Modifier l’adresse</button></div>';
       var vf = panel.querySelector('#verifyForm');
       var inp = panel.querySelector('#verifyCode');
@@ -1225,22 +1230,28 @@
         if (val.length !== 6) { inp.classList.add('invalid'); vShow('Saisis les 6 chiffres du code reçu par e-mail.'); inp.focus(); return; }
         if (Date.now() > cur.expiresAt) { vShow('Ce code a expiré. Clique sur « Renvoyer le code » pour en recevoir un nouveau.'); return; }
         if (cur.attempts >= 5) { vShow('Trop de tentatives. Clique sur « Renvoyer le code » pour recevoir un nouveau code.'); return; }
-        if (val !== cur.code) {
-          cur.attempts++;
-          inp.classList.add('invalid');
-          var left = 5 - cur.attempts;
-          vShow(left > 0 ? 'Code incorrect. Il te reste ' + left + ' ' + (left > 1 ? 'tentatives' : 'tentative') + '.' : 'Trop de tentatives. Clique sur « Renvoyer le code » pour recevoir un nouveau code.');
-          inp.select(); return;
-        }
         if (vBtn.disabled) return;
         var original = vBtn.innerHTML; vBtn.disabled = true; vBtn.innerHTML = '<span class="spinner"></span> Vérification…';
         try {
           if (S.accountsByEmail(cur.email)) throw new Error('Un compte utilise déjà cette adresse e-mail sur cet appareil.');
+          var proof = await S.verifyEmailCode(cur.email, val);
+          if (!proof || !proof.ok || !proof.token) throw new Error('Le service de vérification n’a pas confirmé le code. Réessaie.');
+          cur.prep.acc.emailVerified = true;
+          cur.prep.acc.emailVerifiedAt = Date.now();
+          cur.prep.acc.emailVerification = 'server';
+          cur.prep.acc.emailVerificationExpiresAt = Date.now() + (Number(proof.expiresIn) || 300) * 1000;
           var acc = S.accountsFinalize(cur.prep);
           S._pendingSignup = null;
           S.accountsAfterLogin('Bienvenue, ' + acc.name + ' ! Ton e-mail est vérifié et ton compte est prêt.');
         } catch (ex) {
           vBtn.disabled = false; vBtn.innerHTML = original;
+          if (ex && ex.code === 'invalid_code') {
+            inp.classList.add('invalid');
+            if (typeof ex.remaining === 'number') cur.attempts = Math.max(cur.attempts, 5 - ex.remaining);
+            if (!cur.attempts) cur.attempts = 1;
+          }
+          if (ex && ex.code === 'too_many_attempts') cur.attempts = 5;
+          if (ex && ex.code === 'code_expired') cur.expiresAt = 0;
           vShow(ex && ex.message ? ex.message : 'Impossible de créer le compte.');
         }
       });
@@ -1253,12 +1264,17 @@
         if (resend.disabled) return;
         resend.disabled = true; resend.innerHTML = '<span class="spinner"></span> Envoi…';
         try {
-          var nextCode = S.verificationCode();
-          await S.sendVerificationEmail(cur.email, cur.name, nextCode);
-          cur.code = nextCode; cur.expiresAt = Date.now() + 15 * 60 * 1000; cur.attempts = 0; cur.sentAt = Date.now(); cur.resendAt = Date.now() + 30000;
+          var resent = await S.sendVerificationCode(cur.email, cur.name);
+          cur.server = true; cur.code = null; cur.expiresIn = resent.expiresIn || cur.expiresIn; cur.resendIn = resent.resendIn || cur.resendIn;
+          cur.expiresAt = Date.now() + (cur.expiresIn || 600) * 1000; cur.attempts = 0; cur.sentAt = Date.now(); cur.resendAt = Date.now() + (cur.resendIn || 30) * 1000;
           inp.value = ''; inp.classList.remove('invalid');
+          var hintSpan = panel.querySelector('#verifyHint span');
+          if (hintSpan) hintSpan.textContent = 'Code valable ' + Math.max(1, Math.round((cur.expiresIn || 900) / 60)) + ' minutes. Vérifie aussi tes courriers indésirables.';
           S.toast('Un nouveau code vient d’être envoyé.');
-        } catch (ex) { vShow(ex && ex.message ? ex.message : 'Envoi impossible.'); }
+        } catch (ex) {
+          if (ex && ex.retryAfter) cur.resendAt = Date.now() + Number(ex.retryAfter) * 1000;
+          vShow(ex && ex.message ? ex.message : 'Envoi impossible.');
+        }
         if (resend.isConnected) { resend.disabled = false; resend.innerHTML = 'Renvoyer le code'; }
       });
       var change = panel.querySelector('#changeSignup');
@@ -1650,7 +1666,7 @@
     if (heicLibPromise) return heicLibPromise;
     heicLibPromise = new Promise(function (resolve, reject) {
       var s = document.createElement('script');
-      s.src = new URL('./assets/vendor/heic2any.min.js?v=3.1.0', document.baseURI).href;
+      s.src = new URL('./assets/vendor/heic2any.min.js?v=3.2.0', document.baseURI).href;
       s.async = true;
       s.onload = function () {
         if (typeof window.heic2any === 'function') resolve(window.heic2any);
@@ -1722,11 +1738,11 @@
     if (pdfLibPromise) return pdfLibPromise;
     pdfLibPromise = new Promise(function (resolve, reject) {
       var s = document.createElement('script');
-      s.src = new URL('./assets/vendor/pdf.min.js?v=3.1.0', document.baseURI).href;
+      s.src = new URL('./assets/vendor/pdf.min.js?v=3.2.0', document.baseURI).href;
       s.async = true;
       s.onload = function () {
         if (window.pdfjsLib) {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.1.0', document.baseURI).href;
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.2.0', document.baseURI).href;
           resolve(window.pdfjsLib);
         } else { pdfLibPromise = null; reject(new Error('Lecteur PDF indisponible.')); }
       };
@@ -1788,8 +1804,8 @@
   S.docViewerURL = function (doc, url) {
     var name = S.esc((doc && doc.name) || 'Document');
     var isPdf = doc && doc.mime === 'application/pdf';
-    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.1.0', document.baseURI).href;
-    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.1.0', document.baseURI).href;
+    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.2.0', document.baseURI).href;
+    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.2.0', document.baseURI).href;
     var body;
     if (isPdf) {
       var jsUrl = JSON.stringify(url);
@@ -4126,7 +4142,7 @@
         '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" data-action="export-backup">' + S.icon('download', 15) + ' Exporter la sauvegarde</button><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Importer<input id="importInput" type="file" accept=".json,application/json" hidden></label><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-subs">' + S.icon('download', 15) + ' Abonnements CSV</button><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-purchases">' + S.icon('download', 15) + ' Achats CSV</button></div>' +
         '<p class="tiny muted" style="margin-top:9px;line-height:1.55">La sauvegarde est un fichier JSON que tu gardes où tu veux. Elle inclut tous tes documents (fichiers jusqu’à 20 Mo compris) et n’est pas chiffrée : conserve-la dans un endroit sûr.</p>' +
         '<div class="backup-status">' + S.icon('download', 15) + '<span>' + (binfo.lastAt ? 'Dernière sauvegarde : ' + S.fmtDate(S.toISO(new Date(binfo.lastAt)), 'long') : 'Aucune sauvegarde exportée pour ce compte.') + ' · rappel après 14 jours sans export.</span></div>' +
-        '<p class="tiny muted" style="margin-top:8px;line-height:1.55"><a class="privacy-link" href="confidentialite.html">Confidentialité & données : ce qui reste sur cet appareil, ce qui passe par EmailJS ou Google</a></p>' +
+        '<p class="tiny muted" style="margin-top:8px;line-height:1.55"><a class="privacy-link" href="confidentialite.html">Confidentialité & données : ce qui reste sur cet appareil, ce qui passe par Cloudflare, EmailJS ou Google</a></p>' +
         '<div class="divider"></div>' +
         '<button type="button" class="btn btn-danger btn-block" data-action="reset-all">' + S.icon('trash', 16) + ' Effacer toutes mes données</button>' +
       '</section>';
@@ -4138,7 +4154,7 @@
         '<div class="form-note" style="margin-top:10px">' + S.icon('info', 16) + '<span>SAVELY respecte aussi automatiquement le réglage « réduire les animations » de ton téléphone ou de ton ordinateur.</span></div></section>';
 
       /* À propos */
-      html += '<section class="settings-card"><h3>' + S.icon('info', 18) + ' À propos</h3><div class="about-line"><span>Application</span><strong>SAVELY ' + S.APP_VERSION + '</strong></div><div class="about-line"><span>Mode</span><strong>Local, installable, hors ligne</strong></div><div class="about-line"><span>Compte</span><strong>Local (PBKDF2) ou Google</strong></div><div class="about-line"><span>Services externes</span><strong>EmailJS (code e-mail), Google (connexion), GitHub Pages (hébergement)</strong></div><p class="small muted" style="margin-top:12px;line-height:1.6">SAVELY réunit tes abonnements, achats, tickets, factures, garanties et retours. Tes données et tes fichiers sont enregistrés dans le stockage de ce navigateur, sur cet appareil : ils ne sont pas chiffrés et ne sont jamais envoyés à un serveur SAVELY. <a class="privacy-link" href="confidentialite.html">Lire la page Confidentialité & données</a>.</p></section>';
+      html += '<section class="settings-card"><h3>' + S.icon('info', 18) + ' À propos</h3><div class="about-line"><span>Application</span><strong>SAVELY ' + S.APP_VERSION + '</strong></div><div class="about-line"><span>Mode</span><strong>Local, installable, hors ligne</strong></div><div class="about-line"><span>Compte</span><strong>Local (PBKDF2) ou Google</strong></div><div class="about-line"><span>Services externes</span><strong>Cloudflare (vérification du code), EmailJS (envoi du code), Google (connexion), GitHub Pages (hébergement)</strong></div><p class="small muted" style="margin-top:12px;line-height:1.6">SAVELY réunit tes abonnements, achats, tickets, factures, garanties et retours. Tes données et tes fichiers sont enregistrés dans le stockage de ce navigateur, sur cet appareil : ils ne sont pas chiffrés et ne sont jamais envoyés à un serveur SAVELY. <a class="privacy-link" href="confidentialite.html">Lire la page Confidentialité & données</a>.</p></section>';
 
       html += '</div><p class="footer-note">SAVELY ' + S.APP_VERSION + ' · Fait pour être utilisé au quotidien, sur mobile comme sur ordinateur.</p>';
       return html;
