@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.3.2';
+  S.APP_VERSION = '4.4.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -2627,6 +2627,7 @@
 
       var hasExpenses = st.purchases.length > 0 || st.subscriptions.some(function (sub) { return Array.isArray(sub.payments) && sub.payments.length > 0; });
       if (hasExpenses) html += S.spendingChartHTML();
+      html += S.pageExtras('dashboard');
       html += quietBar() + footer;
       return html;
     },
@@ -2722,6 +2723,8 @@
       var cats = S.SUB_CATEGORIES.filter(function (c) { return st.subscriptions.some(function (s) { return s.category === c; }); });
 
       var html = '<div class="page-head"><div><div class="eyebrow">Chaque mois</div><h1 class="page-title">Abonnements</h1><p class="page-sub">' + (active.length ? S.plural(active.length, '1 abonnement actif', active.length + ' abonnements actifs') + ' · ' + S.money(S.totalMonthly()) + ' par mois, ' + S.money(S.totalYearly()) + ' par an.' : 'Ajoute tes abonnements pour voir leur coût réel et ne plus rater un prélèvement.') + '</p></div><div class="page-actions"><button type="button" class="btn btn-ghost" data-action="import-email">' + S.icon('mail', 16) + ' Importer d’un e-mail</button><button type="button" class="btn btn-primary" data-action="new-sub">' + S.icon('plus', 17) + ' Nouvel abonnement</button></div></div>';
+
+      html += S.pageExtras('subscriptions');
 
       if (st.subscriptions.length) {
         html += '<div class="pill-row"><div class="sum-pill"><span>Par mois</span><strong>' + S.money(S.totalMonthly()) + '</strong></div><div class="sum-pill"><span>Par an</span><strong>' + S.money(S.totalYearly()) + '</strong></div><div class="sum-pill"><span>Actifs</span><strong>' + active.length + '</strong></div>' + (S.overdueSubs().length ? '<div class="sum-pill" style="border-color:rgba(248,113,113,.25)"><span style="color:#FCA5A5">En retard</span><strong style="color:#FCA5A5">' + S.overdueSubs().length + '</strong></div>' : '') + '</div>';
@@ -3154,6 +3157,8 @@
 
       var html = '<div class="page-head"><div><div class="eyebrow">Mes dépenses</div><h1 class="page-title">Achats</h1><p class="page-sub">' + (st.purchases.length ? st.purchases.length + ' ' + S.plural(st.purchases.length, 'achat enregistré', 'achats enregistrés') + ' · ' + S.money(total) + ' au total.' : 'Enregistre chaque achat important : prix, magasin, date et justificatif.') + '</p></div><div class="page-actions"><button type="button" class="btn btn-primary" data-action="new-purchase">' + S.icon('plus', 17) + ' Nouvel achat</button></div></div>';
 
+      html += S.pageExtras('purchases');
+
       if (st.purchases.length) {
         html += '<div class="pill-row"><div class="sum-pill"><span>Total dépensé</span><strong>' + S.money(total) + '</strong></div><div class="sum-pill"><span>Panier moyen</span><strong>' + S.money(avg) + '</strong></div><div class="sum-pill"><span>Avec justificatif</span><strong>' + withDoc + ' / ' + st.purchases.length + '</strong></div></div>';
         html += '<div class="toolbar"><div class="search-box"><span>' + S.icon('search', 18) + '</span><input id="purSearch" type="search" placeholder="Rechercher un achat, un magasin…" value="' + S.esc(query) + '" autocomplete="off"><button type="button" class="search-clear" id="purSearchClear"' + (query ? '' : ' hidden') + ' aria-label="Effacer">' + S.icon('x', 16) + '</button></div>';
@@ -3406,6 +3411,8 @@
       var count = function (c) { return docs.filter(function (d) { return d.category === c; }).length; };
 
       var html = '<div class="page-head"><div><div class="eyebrow">Mes preuves</div><h1 class="page-title">Tickets & factures</h1><p class="page-sub">' + (docs.length ? docs.length + ' ' + S.plural(docs.length, 'document', 'documents') + ' · ' + S.fmtBytes(bytes) + ' stockés sur cet appareil.' : 'Importe tes tickets, factures et PDF. Tout reste sur ton appareil, disponible même hors ligne.') + '</p></div><div class="page-actions"><button type="button" class="btn btn-primary" data-action="open-trash">' + S.icon('trash', 17) + ' Corbeille' + (st.trash && st.trash.length ? ' (' + st.trash.length + ')' : '') + '</button><button type="button" class="btn btn-primary" data-action="new-doc">' + S.icon('plus', 17) + ' Ajouter un document</button></div></div>';
+
+      html += S.pageExtras('documents');
 
       if (docs.length) {
         html += '<div class="pill-row"><div class="sum-pill"><span>Documents</span><strong>' + docs.length + '</strong></div><div class="sum-pill"><span>Tickets</span><strong>' + count('ticket') + '</strong></div><div class="sum-pill"><span>Factures</span><strong>' + count('facture') + '</strong></div><div class="sum-pill"><span>Stockage</span><strong>' + S.fmtBytes(bytes) + '</strong></div></div>';
@@ -3721,6 +3728,7 @@
       var html = '<div class="page-head"><div><div class="eyebrow">Sous surveillance</div><h1 class="page-title">Garanties & retours</h1><p class="page-sub">Déclare les durées et les dates que tu connais : SAVELY te prévient avant qu’il ne soit trop tard.</p></div><div class="page-actions"><button type="button" class="btn btn-primary" data-action="new-' + (isW ? 'warranty' : 'return') + '">' + S.icon('plus', 17) + (isW ? ' Nouvelle garantie' : ' Nouveau retour') + '</button></div></div>';
 
       html += '<div class="seg" role="tablist" style="margin-bottom:14px"><button type="button" role="tab" aria-selected="' + isW + '" class="' + (isW ? 'active' : '') + '" data-action="warranty-tab" data-tab="warranties">' + S.icon('shield', 15) + ' Garanties · ' + allW.length + '</button><button type="button" role="tab" aria-selected="' + !isW + '" class="' + (!isW ? 'active' : '') + '" data-action="warranty-tab" data-tab="returns">' + S.icon('rotate-ccw', 15) + ' Retours · ' + allR.length + '</button></div>';
+      html += S.pageExtras('warranties');
 
       html += '<div class="pill-row">' + (isW
         ? '<div class="sum-pill"><span>Actives</span><strong>' + wActive + '</strong></div><div class="sum-pill" style="border-color:rgba(251,191,36,.2)"><span style="color:#FCD34D">Expirent bientôt</span><strong style="color:#FCD34D">' + wSoon + '</strong></div><div class="sum-pill"><span>Expirées</span><strong>' + wExpired + '</strong></div>'
@@ -4022,6 +4030,8 @@
         '<div class="hero-grid"><div class="hero-mini"><span>' + S.icon('tag', 13) + ' Offres en cours</span><strong>' + activeCount + '</strong></div><div class="hero-mini"><span>' + S.icon('trend', 13) + ' Gain possible</span><strong>' + S.money(potential) + '</strong></div></div>' +
       '</section>';
 
+      html += S.pageExtras('promotions');
+
       html += '<div class="section-head"><div class="section-title">' + S.icon('piggy-bank', 17) + ' Suggestions calculées pour toi</div></div>';
       if (suggestions.length) {
         html += '<div class="panel" style="padding:14px">' + suggestions.map(function (s) {
@@ -4295,6 +4305,8 @@
       var count = function (t) { return all.filter(function (n) { return n.type === t; }).length; };
       var html = '<div class="page-head"><div><div class="eyebrow">Rappels</div><h1 class="page-title">Notifications</h1><p class="page-sub">' + (all.length ? (unread ? unread + ' ' + S.plural(unread, 'notification non lue', 'notifications non lues') + ' · ' + all.length + ' au total.' : 'Tout est à jour · ' + all.length + ' ' + S.plural(all.length, 'notification', 'notifications') + ' au total.') : 'Tes rappels de paiements, garanties, retours et offres apparaîtront ici.') + '</p></div>' + (unread ? '<div class="page-actions"><button type="button" class="btn btn-ghost" data-action="read-all-notifs">' + S.icon('check-circle', 16) + ' Tout marquer comme lu</button></div>' : '') + '</div>';
 
+      html += S.pageExtras('notifications');
+
       if (all.length) {
         html += '<div class="chips" style="margin-bottom:15px">' + [
           ['all', 'Toutes', all.length], ['unread', 'Non lues', unread], ['payment', 'Paiements', count('payment')], ['warranty', 'Garanties', count('warranty')], ['return', 'Retours', count('return')], ['promo', 'Offres', count('promo')], ['saving', 'Économies', count('saving')], ['backup', 'Sauvegardes', count('backup')]
@@ -4372,6 +4384,8 @@
       var installed = S.isStandalone();
       var binfo = typeof S.backupInfo === 'function' ? S.backupInfo() : { lastAt: 0 };
       var html = '<div class="page-head"><div><div class="eyebrow">Mon application</div><h1 class="page-title">Paramètres</h1><p class="page-sub">Ton profil, tes rappels, l’installation et la gestion complète de tes données locales.</p></div></div>';
+
+      html += S.pageExtras('settings');
 
       html += '<div class="settings-grid">';
       if (typeof S.accountSettingsHTML === 'function') html += S.accountSettingsHTML();
@@ -5072,6 +5086,7 @@
       var accountLine = acc ? '<div class="sum-pill"><span>Compte serveur</span><strong>' + S.esc(acc.email || '') + '</strong> ' + badge + '</div>' : '<div class="sum-pill"><span>Compte serveur</span><strong>Non synchronisé</strong></div>';
       var html = '<div class="page-head"><div><div class="eyebrow">Assistant SAVELY</div><h1 class="page-title">Aide IA</h1><p class="page-sub">Pose tes questions sur tes abonnements, ton budget, tes achats, tes garanties ou tes retours. Les réponses passent par un serveur sécurisé : aucune clé API n’est exposée dans ton navigateur.</p></div></div>';
       html += '<div class="pill-row">' + accountLine + '<div class="sum-pill"><span>Service</span><strong>Cloudflare Workers AI</strong></div></div>';
+      html += S.pageExtras('ai');
       html += '<section class="panel" id="aiAvailability" aria-label="Disponibilité de l’assistant IA" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><div style="font-weight:800"><span id="aiAvailDot" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#f59e0b;margin-right:8px"></span><span id="aiAvailText">Vérification de l’IA…</span></div><div id="aiAvailSub" class="small muted" style="margin-top:4px">Contrôle de la connexion au serveur SAVELY.</div></div><button type="button" id="aiTestBtn" class="btn btn-soft btn-sm">Tester l’IA</button></section>';
       html += '<section class="panel" aria-label="Conversation avec l’assistant SAVELY"><div id="aiMessages" role="log" aria-live="polite" aria-label="Messages de l’assistant" style="display:flex;flex-direction:column;gap:10px;min-height:140px;margin-bottom:14px"><div class="small muted">Bonjour ! Je suis l’assistant d’aide SAVELY. Je ne vois pas tes données locales : décris simplement ta situation et je te réponds.</div></div>' +
         '<form id="aiForm" novalidate><div class="field"><label for="aiInput">Ton message</label><textarea id="aiInput" class="input" rows="3" maxlength="1500" placeholder="Ex. Comment repérer un abonnement que je n’utilise plus ?" style="min-height:86px;resize:vertical"></textarea></div><div class="action-row" style="margin-top:10px"><button type="submit" id="aiSend" class="btn btn-primary">' + S.icon('info', 16) + ' Envoyer</button><button type="button" id="aiClear" class="btn btn-ghost">Effacer</button></div></form>' +
@@ -5343,6 +5358,201 @@
     } catch (e) {}
     return r;
   };
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 4.4.0 — panneaux enrichis sur toutes les pages */
+(function (S) {
+  'use strict';
+  function safe(fn, fb) { try { return fn(); } catch (e) { return fb; } }
+  function money(v) { return safe(function () { return S.money(v); }, '—'); }
+  function arr(v) { return Array.isArray(v) ? v : []; }
+  function tile(icon, label, value, sub) {
+    return '<div class="enh-tile"><span class="enh-tile-ico">' + S.icon(icon, 17) + '</span><div><span class="enh-tile-label">' + S.esc(label) + '</span><strong class="enh-tile-value">' + S.esc(String(value)) + '</strong>' + (sub ? '<small class="enh-tile-sub">' + S.esc(String(sub)) + '</small>' : '') + '</div></div>';
+  }
+  function nav(href, icon, label) {
+    return '<a class="enh-action" href="' + href + '">' + S.icon(icon, 15) + ' ' + S.esc(label) + '</a>';
+  }
+  function act(action, icon, label, attrs) {
+    return '<button type="button" class="enh-action" data-action="' + action + '"' + (attrs || '') + '>' + S.icon(icon, 15) + ' ' + S.esc(label) + '</button>';
+  }
+  function board(title, tiles, actions, tip, extra) {
+    return '<section class="enh-board" aria-label="' + S.esc(title) + '">' +
+      '<div class="enh-head"><div><div class="enh-eyebrow">' + S.icon('sparkles', 13) + ' Vue rapide</div><h2 class="enh-title">' + S.esc(title) + '</h2></div>' + (extra || '') + '</div>' +
+      '<div class="enh-grid">' + tiles.join('') + '</div>' +
+      (actions && actions.length ? '<div class="enh-actions">' + actions.join('') + '</div>' : '') +
+      (tip ? '<div class="enh-tip">' + S.icon('info', 15) + '<span>' + tip + '</span></div>' : '') +
+    '</section>';
+  }
+  S.pageExtras = function (page) {
+    var st = S.state || {};
+    var subs = arr(st.subscriptions), purchases = arr(st.purchases), docs = arr(st.documents), warranties = arr(st.warranties), returns = arr(st.returns), promos = arr(st.promos), notifs = arr(st.notifications);
+    var active = subs.filter(function (x) { return x.status === 'active'; });
+    var unique = function (a, key) { var seen = {}; a.forEach(function (x) { if (x && x[key]) seen[x[key]] = 1; }); return Object.keys(seen).length; };
+
+    if (page === 'dashboard') {
+      var next = active.filter(function (x) { return x.nextDate; }).sort(function (a, b) { return String(a.nextDate).localeCompare(String(b.nextDate)); })[0];
+      var potential = promos.filter(function (p) { var k = safe(function () { return S.promoStatus(p).key; }, 'expired'); return k === 'active' || k === 'soon'; }).reduce(function (a, p) { return a + (Number(p.gain) || 0); }, 0);
+      var docsBytes = docs.reduce(function (a, d) { return a + (Number(d.size) || 0); }, 0);
+      return board('Prévisions & raccourcis', [
+        tile('calendar', 'Prochaine échéance', next ? safe(function () { return S.fmtDate(next.nextDate, 'short'); }, next.nextDate) : '—', next ? next.name : 'Aucune date planifiée'),
+        tile('credit-card', 'Coût mensuel actif', money(safe(function () { return S.totalMonthly(); }, 0)), safe(function () { return S.plural(active.length, '1 abonnement actif', active.length + ' abonnements actifs'); }, active.length + ' actifs')),
+        tile('piggy-bank', 'Gain possible', money(potential), promos.length ? promos.length + ' ' + S.plural(promos.length, 'offre suivie', 'offres suivies') : 'Aucune offre enregistrée'),
+        tile('file-text', 'Preuves stockées', docs.length, docs.length ? S.fmtBytes(docsBytes) + ' sur cet appareil' : 'Tickets et factures')
+      ], [
+        nav('abonnements.html?new=1', 'plus', 'Ajouter un abonnement'),
+        nav('achats.html?new=1', 'shopping-bag', 'Ajouter un achat'),
+        nav('promotions.html', 'tag', 'Voir les économies')
+      ], 'Tout est calculé localement à partir de tes données : aucune estimation n’est inventée.', '');
+    }
+
+    if (page === 'subscriptions') {
+      var monthly = safe(function () { return S.totalMonthly(); }, 0);
+      var avg = active.length ? monthly / active.length : 0;
+      var top = active.slice().sort(function (a, b) { return (safe(function () { return S.subMonthly(b); }, 0)) - (safe(function () { return S.subMonthly(a); }, 0)); })[0];
+      var nextSub = active.filter(function (x) { return x.nextDate; }).sort(function (a, b) { return String(a.nextDate).localeCompare(String(b.nextDate)); })[0];
+      return board('Analyse de tes abonnements', [
+        tile('repeat', 'Abonnements actifs', active.length, unique(active, 'category') + ' ' + S.plural(unique(active, 'category'), 'catégorie', 'catégories')),
+        tile('credit-card', 'Coût moyen', money(avg), 'par abonnement actif et par mois'),
+        tile('trend', 'Le plus coûteux', top ? top.name : '—', top ? money(safe(function () { return S.subMonthly(top); }, 0)) + ' / mois' : 'Aucun abonnement actif'),
+        tile('calendar', 'Prochaine échéance', nextSub ? safe(function () { return S.fmtDate(nextSub.nextDate, 'short'); }, nextSub.nextDate) : '—', nextSub ? nextSub.name : 'Aucune date planifiée')
+      ], [
+        nav('abonnements.html?new=1', 'plus', 'Ajouter'),
+        nav('achats.html?new=1', 'shopping-bag', 'Achats'),
+        nav('promotions.html', 'piggy-bank', 'Économiser')
+      ], active.length ? 'Pense à vérifier les abonnements en pause ou résiliés : ils n’entrent pas dans le coût mensuel.' : 'Ajoute ton premier abonnement pour débloquer l’analyse et les alertes.', '');
+    }
+
+    if (page === 'purchases') {
+      var total = safe(function () { return S.totalPurchases(); }, 0);
+      var avgP = purchases.length ? total / purchases.length : 0;
+      var withDoc = purchases.filter(function (p) { return safe(function () { return !!S.purchaseDoc(p.id); }, false); }).length;
+      var stores = {}; purchases.forEach(function (p) { if (p.store) stores[p.store] = (stores[p.store] || 0) + 1; });
+      var topStore = Object.keys(stores).sort(function (a, b) { return stores[b] - stores[a]; })[0];
+      var topCat = Object.keys(purchases.reduce(function (m, p) { var c = p.category || 'Autre'; m[c] = (m[c] || 0) + 1; return m; }, {})).sort(function (a, b) { return 0; })[0];
+      var catMap = purchases.reduce(function (m, p) { var c = p.category || 'Autre'; m[c] = (m[c] || 0) + 1; return m; }, {});
+      topCat = Object.keys(catMap).sort(function (a, b) { return catMap[b] - catMap[a]; })[0];
+      return board('Analyse de tes achats', [
+        tile('shopping-bag', 'Total dépensé', money(total), purchases.length + ' ' + S.plural(purchases.length, 'achat enregistré', 'achats enregistrés')),
+        tile('receipt', 'Panier moyen', money(avgP), purchases.length ? 'sur les achats enregistrés' : 'Aucun achat'),
+        tile('file-text', 'Avec justificatif', withDoc + ' / ' + purchases.length, withDoc < purchases.length ? 'Il en manque ' + (purchases.length - withDoc) : 'Tous sont documentés'),
+        tile('tag', 'Magasin principal', topStore || '—', topCat ? 'Catégorie : ' + topCat : 'Aucune catégorie')
+      ], [
+        nav('achats.html?new=1', 'plus', 'Ajouter un achat'),
+        nav('documents.html', 'file-text', 'Mes documents'),
+        nav('garanties.html', 'shield', 'Garanties & retours')
+      ], purchases.length && withDoc < purchases.length ? 'Ajoute un ticket ou une facture aux achats sans justificatif pour retrouver la preuve en un geste.' : 'Les justificatifs restent stockés sur cet appareil et ne sont jamais envoyés.', '');
+    }
+
+    if (page === 'documents') {
+      var bytes = docs.reduce(function (a, d) { return a + (Number(d.size) || 0); }, 0);
+      var ccount = function (c) { return docs.filter(function (d) { return d.category === c; }).length; };
+      var lastDoc = docs.slice().sort(function (a, b) { return Number(b.createdAt || 0) - Number(a.createdAt || 0); })[0];
+      return board('Bibliothèque de preuves', [
+        tile('file-text', 'Documents', docs.length, docs.length ? S.fmtBytes(bytes) + ' stockés ici' : 'Aucun fichier'),
+        tile('receipt', 'Tickets', ccount('ticket'), 'Photos et tickets de caisse'),
+        tile('shield', 'Factures', ccount('facture'), 'PDF et justificatifs'),
+        tile('clock', 'Dernier ajout', lastDoc ? safe(function () { return S.fmtDate(S.toISO(new Date(lastDoc.createdAt || Date.now())), 'short'); }, '—') : '—', lastDoc ? lastDoc.name : 'Aucun document')
+      ], [
+        nav('documents.html?new=1', 'upload', 'Importer'),
+        nav('achats.html', 'shopping-bag', 'Achats liés'),
+        nav('garanties.html', 'shield', 'Garanties')
+      ], 'Ces fichiers restent dans le stockage de ce navigateur et ne sont pas chiffrés : garde ton appareil protégé.', '');
+    }
+
+    if (page === 'warranties') {
+      var wSoon = warranties.filter(function (w) { return safe(function () { return S.warrantyStatus(w).key; }, '') === 'soon'; }).length;
+      var wActive = warranties.filter(function (w) { return safe(function () { return S.warrantyStatus(w).key; }, '') === 'active'; }).length;
+      var rSoon = returns.filter(function (r) { return safe(function () { return S.returnStatus(r).key; }, '') === 'soon'; }).length;
+      var rActive = returns.filter(function (r) { return safe(function () { return S.returnStatus(r).key; }, '') === 'active'; }).length;
+      return board('Surveillance des échéances', [
+        tile('shield', 'Garanties actives', wActive, warranties.length + ' ' + S.plural(warranties.length, 'garantie suivie', 'garanties suivies')),
+        tile('clock', 'Garanties à surveiller', wSoon, wSoon ? 'Expirent bientôt' : 'Aucune alerte'),
+        tile('rotate-ccw', 'Retours ouverts', rActive, returns.length + ' ' + S.plural(returns.length, 'retour suivi', 'retours suivis')),
+        tile('bell', 'Retours à surveiller', rSoon, rSoon ? 'Date limite proche' : 'Aucune urgence')
+      ], [
+        nav('garanties.html?new=warranty', 'plus', 'Nouvelle garantie'),
+        nav('garanties.html?new=return', 'rotate-ccw', 'Nouveau retour'),
+        nav('achats.html', 'shopping-bag', 'Voir les achats')
+      ], 'SAVELY n’invente aucune durée ni date légale : les alertes viennent uniquement des informations que tu as saisies.', '');
+    }
+
+    if (page === 'promotions') {
+      var realized = safe(function () { return S.realizedSavings(); }, 0);
+      var used = promos.filter(function (p) { return p.usedAt; }).length;
+      var activeP = promos.filter(function (p) { var k = safe(function () { return S.promoStatus(p).key; }, 'expired'); return k === 'active' || k === 'soon'; });
+      var potential = activeP.reduce(function (a, p) { return a + (Number(p.gain) || 0); }, 0);
+      var best = activeP.slice().sort(function (a, b) { return (Number(b.gain) || 0) - (Number(a.gain) || 0); })[0];
+      return board('Tes économies en un coup d’œil', [
+        tile('piggy-bank', 'Déjà économisé', money(realized), used + ' ' + S.plural(used, 'offre utilisée', 'offres utilisées')),
+        tile('trend', 'Gain encore possible', money(potential), activeP.length + ' ' + S.plural(activeP.length, 'offre en cours', 'offres en cours')),
+        tile('tag', 'Meilleure offre', best ? money(Number(best.gain) || 0) : '—', best ? (best.title || best.merchant || 'Offre') : 'Aucune offre active'),
+        tile('badge-percent', 'Offres suivies', promos.length, promos.length ? 'Toutes confondues' : 'Aucune offre')
+      ], [
+        nav('promotions.html?new=1', 'plus', 'Ajouter une offre'),
+        nav('abonnements.html', 'repeat', 'Abonnements'),
+        nav('achats.html', 'shopping-bag', 'Achats')
+      ], 'Les suggestions sont calculées depuis tes données locales : aucune offre n’est inventée ni achetée.', '');
+    }
+
+    if (page === 'notifications') {
+      var unread = safe(function () { return S.unreadCount(); }, 0);
+      var latest = notifs.slice().sort(function (a, b) { return Number(b.createdAt || 0) - Number(a.createdAt || 0); })[0];
+      return board('Résumé des rappels', [
+        tile('bell', 'Non lues', unread, unread ? 'À consulter' : 'Tout est à jour'),
+        tile('check-circle', 'Total', notifs.length, notifs.length + ' ' + S.plural(notifs.length, 'notification', 'notifications')),
+        tile('clock', 'Dernière alerte', latest ? safe(function () { return S.fmtDate(S.toISO(new Date(latest.createdAt || Date.now())), 'short'); }, '—') : '—', latest ? latest.title : 'Aucune notification'),
+        tile('tag', 'Catégories', unique(notifs, 'type'), 'Paiements, garanties, retours…')
+      ], [
+        act('notif-filter', 'bell', 'Voir les non lues', ' data-filter="unread"'),
+        nav('parametres.html', 'lock', 'Réglages des rappels'),
+        nav('abonnements.html', 'repeat', 'Abonnements')
+      ], 'Les rappels sont créés localement à partir de tes dates et s’affichent à l’ouverture de l’application.', '');
+    }
+
+    if (page === 'settings') {
+      var docsBytes = docs.reduce(function (a, d) { return a + (Number(d.size) || 0); }, 0);
+      var binfo = safe(function () { return S.backupInfo(); }, { lastAt: 0 });
+      var accountLabel = S.account ? (S.account.provider === 'google' ? 'Google' : 'Local') : '—';
+      var totalItems = subs.length + purchases.length + docs.length + warranties.length + returns.length + promos.length;
+      return board('État de l’application', [
+        tile('info', 'Version', 'SAVELY ' + S.APP_VERSION, safe(function () { return S.isStandalone() ? 'Installée en plein écran' : 'Dans le navigateur'; }, 'Dans le navigateur')),
+        tile('lock', 'Compte', accountLabel, S.account && S.account.email ? S.account.email : 'Aucun compte connecté'),
+        tile('database', 'Données suivies', totalItems, S.fmtBytes(safe(function () { return S.storageBytes() + docsBytes; }, docsBytes)) + ' utilisés'),
+        tile('download', 'Dernière sauvegarde', binfo.lastAt ? safe(function () { return S.fmtDate(S.toISO(new Date(binfo.lastAt)), 'short'); }, '—') : 'Jamais', binfo.lastAt ? 'Pense à exporter régulièrement' : 'Aucune sauvegarde exportée')
+      ], [
+        act('export-backup', 'download', 'Exporter la sauvegarde'),
+        nav('confidentialite.html', 'shield-check', 'Confidentialité'),
+        nav('aide-ia.html', 'sparkles', 'Aide IA')
+      ], 'Sauvegarde et données restent sous ton contrôle : exporte une copie avant de changer d’appareil.', '');
+    }
+
+    if (page === 'ai') {
+      var sess = S.serverSession, acc = sess && sess.account ? sess.account : null;
+      var syncOn = safe(function () { return S.serverSyncEnabled(); }, false);
+      return board('Assistant & compte', [
+        tile('lock', 'Compte serveur', acc ? 'Connecté' : 'Non synchronisé', acc ? (acc.email || '') : 'Connexion Google requise'),
+        tile('shield', 'Rôle', acc && acc.role === 'admin' ? 'Administrateur' : (acc ? 'Utilisateur' : '—'), acc && acc.role === 'admin' ? 'Accès administration' : 'Compte standard'),
+        tile('repeat', 'Synchronisation', syncOn ? 'Activée' : 'Désactivée', syncOn ? 'Abonnements copiés si tu le demandes' : 'Rien n’est envoyé sans ton accord'),
+        tile('sparkles', 'Assistant', 'Cloudflare Workers AI', 'Réponses générées côté serveur')
+      ], [
+        nav('aide-ia.html#aiMessages', 'info', 'Ouvrir la conversation'),
+        nav('aide-ia.html#syncStatus', 'repeat', 'Voir la synchronisation'),
+        nav('parametres.html', 'lock', 'Paramètres')
+      ], 'Ne communique jamais de mot de passe, de carte bancaire ni de secret dans la conversation.', '<div class="enh-prompts" aria-label="Questions suggérées"><button type="button" class="enh-prompt" data-enh-prompt="Comment repérer un abonnement que je n’utilise plus ?">Repérer un abonnement inutile</button><button type="button" class="enh-prompt" data-enh-prompt="Comment réduire mon budget abonnements ?">Réduire mon budget</button><button type="button" class="enh-prompt" data-enh-prompt="Comment organiser mes garanties et mes retours ?">Organiser garanties et retours</button></div>');
+    }
+
+    return '';
+  };
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('[data-enh-prompt]') : null;
+    if (!btn) return;
+    var input = document.getElementById('aiInput');
+    if (!input) return;
+    input.value = btn.getAttribute('data-enh-prompt') || '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
 })(window.SAVELY = window.SAVELY || {});
 
 /* SAVELY 2.1 — démarrage, session de compte et service worker hors ligne */
@@ -5657,3 +5867,4 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) resetIdle(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(resetIdle, 200); }); else setTimeout(resetIdle, 200);
 })(window.SAVELY = window.SAVELY || {});
+
