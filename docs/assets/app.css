@@ -944,7 +944,7 @@ body[data-page="dashboard"] .home-list .avatar{background:var(--accent-soft)!imp
 
 #adminSection{scroll-margin-top:88px}
 
-/* SAVELY 4.8.4 — bandeau de synchronisation visible tant qu’elle n’est pas confirmée */
+/* SAVELY 4.8.5 — bandeau de synchronisation visible tant qu’elle n’est pas confirmée */
 .global-sync-bar{position:sticky;top:calc(60px + var(--safe-top));z-index:39;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 16px 0;padding:10px 12px;border:1px solid rgba(52,211,153,.24);border-radius:16px;background:linear-gradient(135deg,#10231d,#08110e);box-shadow:0 12px 30px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.04);animation:syncBarIn .26s ease both}
 .global-sync-bar[hidden]{display:none!important}
 .global-sync-copy{display:flex;align-items:flex-start;gap:9px;flex:1 1 190px;min-width:0}
@@ -962,7 +962,7 @@ body[data-page="dashboard"] .home-list .avatar{background:var(--accent-soft)!imp
 @media(max-width:340px){.global-sync-bar{padding:9px 10px;gap:8px}#globalSyncBtn{width:100%}}
 @media(prefers-reduced-motion:reduce){.global-sync-bar,.global-sync-dot{animation:none!important}}
 
-/* SAVELY 4.8.4 — barre de progression de la lecture Gmail */
+/* SAVELY 4.8.5 — barre de progression de la lecture Gmail */
 .gmail-progress{height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:10px;position:relative}
 .gmail-progress[hidden]{display:none!important}
 .gmail-progress-bar{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#10B981,#34D399);transition:width .18s ease}
@@ -970,3 +970,8 @@ body[data-page="dashboard"] .home-list .avatar{background:var(--accent-soft)!imp
 .gmail-progress.is-done .gmail-progress-bar{width:100%}
 @keyframes gmailScanSlide{0%{transform:translateX(-105%)}100%{transform:translateX(275%)}}
 @media(prefers-reduced-motion:reduce){.gmail-progress-bar{transition:none}.gmail-progress.is-indeterminate .gmail-progress-bar{width:100%;animation:none;opacity:.75}}
+
+/* SAVELY 4.8.5 — accès direct à la facture par mail depuis le menu Plus */
+#mailInvoicesPanel{scroll-margin-top:calc(132px + var(--safe-top,0px))}
+@media(min-width:1024px){#mailInvoicesPanel{scroll-margin-top:150px}}
+#gmailConnectBtn{min-height:46px}

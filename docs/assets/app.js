@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.8.4';
+  S.APP_VERSION = '4.8.5';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -2433,6 +2433,7 @@
     var items = [
       { href: 'abonnements.html?new=1', icon: 'repeat', cls: 'ico-emerald', title: 'Un abonnement', sub: 'Suivre un prélèvement et son coût' },
       { href: 'achats.html?new=1', icon: 'shopping-bag', cls: 'ico-blue', title: 'Un achat', sub: 'Garder le prix, le magasin et la date' },
+      { href: 'aide-ia.html#mailInvoicesPanel', icon: 'mail', cls: 'ico-emerald', title: 'Facture par mail', sub: 'Lire Gmail ou importer un e-mail' },
       { href: 'documents.html?new=1', icon: 'file-text', cls: 'ico-violet', title: 'Un document', sub: 'Ticket, facture ou photo' },
       { href: 'garanties.html?new=warranty', icon: 'shield', cls: 'ico-amber', title: 'Une garantie', sub: 'Suivre la fin de la garantie' },
       { href: 'garanties.html?new=return', icon: 'rotate-ccw', cls: 'ico-pink', title: 'Un retour', sub: 'Ne pas rater la date limite' },
@@ -5367,7 +5368,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.4', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.5', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5382,7 +5383,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.4', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.5', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -5545,7 +5546,7 @@
       html += '<section class="panel" aria-label="Synchronisation automatique" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('repeat', 18) + ' Synchronisation automatique</div></div>' +
         '<p class="small muted" style="line-height:1.55;margin-bottom:10px">Tes abonnements, achats, garanties, retours, promotions, notifications et préférences sont synchronisés automatiquement avec ton compte serveur sécurisé (Cloudflare KV) et retrouvés sur tes autres appareils.</p>' +
         '<div class="action-row"><button type="button" id="syncEnableBtn" class="btn btn-soft btn-sm" disabled>Synchronisation en attente…</button><button type="button" id="syncNowBtn" class="btn btn-ghost btn-sm">' + S.icon('repeat', 15) + ' Synchroniser maintenant</button></div><div id="syncStatus" class="small muted" style="margin-top:9px"></div></section>';
-      html += '<section class="panel" aria-label="Factures par e-mail" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('file-text', 18) + ' Factures depuis mes e-mails</div></div>' +
+      html += '<section class="panel" id="mailInvoicesPanel" aria-label="Factures par e-mail" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('file-text', 18) + ' Factures depuis mes e-mails</div></div>' +
         '<p class="small muted" style="line-height:1.55;margin-bottom:10px">La lecture automatique de ta boîte mail reste <strong>désactivée sans ton accord</strong>. Dépose un fichier <strong>.eml</strong>, <strong>.txt</strong> ou <strong>.html</strong>, ou colle le texte d’un e-mail : l’analyse se lance automatiquement. Les factures détectées sont préremplies (nom, commerçant, montant, date, catégorie) et rien n’est ajouté avant ta confirmation.</p>' +
         '<div class="field"><label for="mailScanFile">Fichier e-mail <span class="opt">facultatif</span></label><input id="mailScanFile" class="input" type="file" accept=".eml,.txt,.html,.htm,message/rfc822,text/plain,text/html"></div>' +
         '<div class="field" style="margin-top:8px"><label for="mailScanText">Ou colle le texte de l’e-mail</label><textarea id="mailScanText" class="input" rows="3" placeholder="Colle ici l’e-mail de facture : l’analyse démarre automatiquement." style="min-height:76px"></textarea></div>' +
@@ -5782,7 +5783,7 @@
         var msg = raw || 'Accès Gmail refusé.';
         if (res.status === 401) msg = 'Session Google expirée. Reconnexion nécessaire.';
         else if (res.status === 403) {
-          if (/has not been used|disabled|not been enabled/.test(low)) msg = 'L’API Gmail n’est pas activée dans le projet Google Cloud (API et services → Bibliothèque → Gmail API).';
+          if (/has not been used|disabled|not been enabled/.test(low)) msg = 'L’API Gmail n’est pas activée dans le projet Google Cloud. Ouvre https://console.cloud.google.com/apis/library/gmail.googleapis.com?project=106553956966 puis clique sur Activer.';
           else if (/insufficient|scope|permission/.test(low)) msg = 'L’autorisation Gmail est insuffisante. Relance et coche l’accès en lecture.';
           else msg = 'Google refuse l’accès à Gmail : ' + raw;
         } else if (res.status === 429) msg = 'Gmail limite temporairement les requêtes. Réessaie dans une minute.';
@@ -5955,6 +5956,9 @@
         } catch (err) { out.textContent = err && err.message ? err.message : 'Erreur admin.'; }
         adminLoad.disabled = false;
       });
+      if (location.hash === '#mailInvoicesPanel') {
+        setTimeout(function () { var el = document.getElementById('mailInvoicesPanel'); if (el) { try { el.scrollIntoView({ behavior: 'instant', block: 'start' }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} } } }, 300);
+      }
       if (S.adminMount) { try { S.adminMount(view); } catch (eAdmin) {} }
     }
   };
@@ -7007,6 +7011,7 @@
       btn.classList.add('show');
     } else if (btn) btn.classList.remove('show');
     if (location.pathname.endsWith('aide-ia.html') && location.hash === '#adminSection') setTimeout(function () { var el = document.getElementById('adminSection'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 250);
+    if (location.pathname.endsWith('aide-ia.html') && location.hash === '#mailInvoicesPanel') setTimeout(function () { var el = document.getElementById('mailInvoicesPanel'); if (el) { try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { el.scrollIntoView(); } } }, 300);
   };
   var origRender = S.renderCurrent;
   S.renderCurrent = function () { var r = origRender.apply(S, arguments); try { setTimeout(S.enhanceAdminButton, 50); } catch (e) {} return r; };
@@ -7060,7 +7065,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.8.4';
+  S.APP_VERSION = '4.8.5';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -7212,7 +7217,7 @@
 })(window.SAVELY = window.SAVELY || {});
 
 
-/* SAVELY 4.8.4 — panneau d’administration professionnel */
+/* SAVELY 4.8.5 — panneau d’administration professionnel */
 (function (S) {
   'use strict';
   var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };
