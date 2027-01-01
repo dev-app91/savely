@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.3.1';
+  S.APP_VERSION = '4.3.2';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -2434,6 +2434,9 @@
       { href: 'garanties.html?new=return', icon: 'rotate-ccw', cls: 'ico-pink', title: 'Un retour', sub: 'Ne pas rater la date limite' },
       { href: 'promotions.html?new=1', icon: 'tag', cls: 'ico-emerald', title: 'Une offre', sub: 'Garder un code promo ou une remise' }
     ];
+    if (S.serverSession && S.serverSession.account && S.serverSession.account.role === 'admin') {
+      items.push({ href: 'aide-ia.html#adminSection', icon: 'shield', cls: 'ico-emerald', title: 'Administration', sub: 'Comptes serveur et statistiques' });
+    }
     S.openSheet({
       title: 'Ajouter',
       subtitle: 'Que veux-tu enregistrer ?',
