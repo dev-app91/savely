@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.8.2';
+  S.APP_VERSION = '4.8.3';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5306,7 +5306,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.2', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.3', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5321,7 +5321,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.2', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.3', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -5672,39 +5672,123 @@
       }
       if (mailBtn) mailBtn.addEventListener('click', function () { clearTimeout(mailTimer); analyzeMail(false); });
       var gmailBtn = view.querySelector('#gmailConnectBtn'), gmStatus = view.querySelector('#gmStatus');
-      function gmailText(data) {
-        try { var b = String(data || '').replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; var bin = atob(b); var arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); return new TextDecoder('utf-8').decode(arr); } catch (e) { return ''; }
+      function gmailQpDecode(value, charset) {
+        var raw;
+        try { raw = new TextEncoder().encode(String(value || '')); } catch (e) { raw = null; }
+        if (!raw) return String(value || '');
+        var bytes = [];
+        for (var i = 0; i < raw.length; i++) {
+          if (raw[i] === 61) {
+            if (raw[i + 1] === 10) { i++; continue; }
+            if (raw[i + 1] === 13 && raw[i + 2] === 10) { i += 2; continue; }
+            var hx = String.fromCharCode(raw[i + 1] || 0) + String.fromCharCode(raw[i + 2] || 0);
+            if (/^[0-9A-Fa-f]{2}$/.test(hx)) { bytes.push(parseInt(hx, 16)); i += 2; continue; }
+          }
+          bytes.push(raw[i]);
+        }
+        try { return new TextDecoder(charset || 'utf-8').decode(new Uint8Array(bytes)); }
+        catch (e2) { try { return new TextDecoder('utf-8').decode(new Uint8Array(bytes)); } catch (e3) { return String(value || ''); } }
       }
-      S.readGmailInvoices = async function (accessToken) {
+      function gmailText(data, charset, transferEncoding) {
+        try {
+          var b = String(data || '').replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
+          var bin = atob(b), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          var cs = String(charset || 'utf-8').replace(/["']/g, '').trim() || 'utf-8', out;
+          try { out = new TextDecoder(cs).decode(arr); } catch (e) { out = new TextDecoder('utf-8').decode(arr); }
+          var cte = String(transferEncoding || '').toLowerCase();
+          if (cte.indexOf('quoted-printable') >= 0 && /(?:=\r?\n|=[0-9A-Fa-f]{2})/.test(out)) out = gmailQpDecode(out, cs);
+          return out;
+        } catch (e2) { return ''; }
+      }
+      S.readGmailInvoices = async function (accessToken, onProgress) {
         var h = { Authorization: 'Bearer ' + accessToken };
-        var q = encodeURIComponent('(facture OR invoice OR reçu OR receipt OR paiement OR payment OR abonnement OR subscription OR renouvellement OR commande OR order)');
-        var listRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=20&q=' + q, { headers: h });
-        var list = await listRes.json(); if (!listRes.ok) throw new Error((list.error && list.error.message) || 'Accès Gmail refusé.');
-        var ids = (list.messages || []).slice(0, 20);
-        var details = await Promise.all(ids.map(async function (msg) {
-          try { var mr = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/' + msg.id + '?format=full', { headers: h }); if (!mr.ok) return null; return await mr.json(); } catch (e) { return null; }
-        }));
-        var out = [];
-        details.forEach(function (md) {
+        async function gfetch(url, opts) {
+          var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 20000) : null;
+          try { var o = Object.assign({}, opts || {}); if (ctrl) o.signal = ctrl.signal; return await fetch(url, o); }
+          finally { if (timer) clearTimeout(timer); }
+        }
+        var queries = [
+          '(facture OR invoice OR receipt OR reçu OR "preuve d\'achat" OR "confirmation de commande" OR "order confirmation" OR "paiement confirmé" OR "payment received")',
+          '(abonnement OR subscription OR renouvellement OR renewal OR "prochain paiement" OR "recurring payment")',
+          '("votre commande" OR "your order" OR "commande n°" OR "order #" OR "votre achat" OR "your purchase")'
+        ];
+        var stats = { queries: 0, listed: 0, scanned: 0, failed: 0, withoutAmount: 0, invoices: 0 };
+        var idSeen = {}, ids = [];
+        for (var qi = 0; qi < queries.length; qi++) {
+          var max = qi === 0 ? 50 : (qi === 1 ? 30 : 20);
+          var lr;
+          try { lr = await gfetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=' + max + '&q=' + encodeURIComponent(queries[qi]), { headers: h }); }
+          catch (eQ) { if (qi === 0) throw new Error('Gmail met trop de temps à répondre. Vérifie ta connexion puis réessaie.'); continue; }
+          var list = null; try { list = await lr.json(); } catch (eL) {}
+          if (!lr.ok) { if (qi === 0) throw new Error((list && list.error && list.error.message) || 'Accès Gmail refusé.'); continue; }
+          stats.queries++;
+          ((list && list.messages) || []).forEach(function (msg) { if (msg && msg.id && !idSeen[msg.id] && ids.length < 70) { idSeen[msg.id] = 1; ids.push(msg.id); } });
+        }
+        stats.listed = ids.length;
+        var total = ids.length, results = new Array(total), done = 0, cursor = 0;
+        async function fetchOne(id) {
+          try {
+            var mr = await gfetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(id) + '?format=full', { headers: h });
+            if (!mr.ok) { stats.failed++; return null; }
+            return await mr.json();
+          } catch (eF) { stats.failed++; return null; }
+        }
+        async function worker() {
+          while (cursor < total) {
+            var my = cursor++; results[my] = await fetchOne(ids[my]); done++;
+            if (typeof onProgress === 'function') { try { onProgress(done, total); } catch (eP) {} }
+          }
+        }
+        var workers = []; for (var wi = 0; wi < Math.min(6, total); wi++) workers.push(worker());
+        await Promise.all(workers);
+        var out = [], seen = {};
+        results.forEach(function (md) {
           if (!md) return;
+          stats.scanned++;
           var headers = (md.payload && md.payload.headers) || [];
           var getH = function (name) { var f = headers.filter(function (x) { return String(x.name).toLowerCase() === name.toLowerCase(); })[0]; return f ? f.value : ''; };
           var plains = [], htmls = [];
+          function partHeader(part, name) { var hs = (part && part.headers) || []; var f = hs.filter(function (x) { return String(x.name).toLowerCase() === name.toLowerCase(); })[0]; return f ? String(f.value || '') : ''; }
           function walk(part, depth) {
-            if (!part || depth > 6) return;
-            if (part.filename) return;
-            if (part.mimeType === 'text/plain' && part.body && part.body.data) plains.push(gmailText(part.body.data));
-            else if (part.mimeType === 'text/html' && part.body && part.body.data) htmls.push(gmailText(part.body.data));
+            if (!part || depth > 8 || part.filename) return;
+            var mime = String(part.mimeType || '').toLowerCase();
+            if (part.body && part.body.data) {
+              var ct = partHeader(part, 'Content-Type'), cte = partHeader(part, 'Content-Transfer-Encoding');
+              var csMatch = ct.match(/charset\s*=\s*["']?([^;"'\s]+)/i); var cs = csMatch ? csMatch[1] : 'utf-8';
+              var decoded = gmailText(part.body.data, cs, cte);
+              if (mime === 'text/plain') plains.push(decoded); else if (mime === 'text/html') htmls.push(decoded);
+            }
             (part.parts || []).forEach(function (p) { walk(p, depth + 1); });
           }
           walk(md.payload, 0);
-          var body = plains.length ? plains.join('\n') : (htmls.length ? S.emailToText('Content-Type: text/html; charset=utf-8\n\n' + htmls.join('\n')) : (md.snippet || ''));
-          var text = 'De: ' + getH('From') + '\nObjet: ' + getH('Subject') + '\nDate: ' + getH('Date') + '\n\n' + body;
+          var plainTxt = plains.join('\n').trim(), htmlTxt = '';
+          if (htmls.length) { try { htmlTxt = S.emailToText('Content-Type: text/html; charset=utf-8\n\n' + htmls.join('\n')); } catch (eH) { htmlTxt = ''; } }
+          var body = '';
+          if (plainTxt && htmlTxt) {
+            var scorePart = function (t) { return (t.match(/(?:€|EUR|USD|GBP|£|\$|total|montant|amount|facture|invoice|re[çc]u|receipt|paiement|payment)/gi) || []).length + Math.min(t.length / 800, 3); };
+            body = scorePart(htmlTxt) >= scorePart(plainTxt) ? (htmlTxt + '\n\n' + plainTxt) : (plainTxt + '\n\n' + htmlTxt);
+          } else body = plainTxt || htmlTxt || (md.snippet || '');
+          var subject = getH('Subject') || '', sender = getH('From') || '';
+          var text = 'De: ' + sender + '\nObjet: ' + subject + '\nDate: ' + getH('Date') + '\n\n' + body;
           var cands = S.parseInvoiceEmail(text);
-          cands.forEach(function (c) { c.note = 'Facture Gmail — préremplie ; tu peux vérifier dans Achats.'; out.push(c); });
+          if (!cands.length) {
+            var low = (subject + '\n' + body).toLowerCase();
+            var invoiceWord = /(facture|invoice|re[çc]u|receipt|paiement|payment|abonnement|subscription|renouvellement|renewal|commande|order|achat|purchase)/i.test(low);
+            var moneyWord = /(montant|total|amount|somme|tva|ttc|pay[eé]|paid|€|eur|usd|gbp|£|\$)/i.test(low);
+            if (invoiceWord && moneyWord) stats.withoutAmount++;
+          }
+          cands.forEach(function (c) {
+            c.note = 'Facture Gmail — préremplie ; tu peux vérifier dans Achats.';
+            var k = S.norm(c.store) + '|' + c.amount + '|' + c.date;
+            if (seen[k]) return; seen[k] = 1; out.push(c);
+          });
         });
-        var seen = {};
-        return out.filter(function (c) { var k = S.norm(c.store) + '|' + c.amount + '|' + c.date; if (seen[k]) return false; seen[k] = 1; return true; }).slice(0, 20);
+        out.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+        if (out.length > 30) out.length = 30;
+        stats.invoices = out.length;
+        try { Object.defineProperty(out, 'stats', { value: stats, enumerable: false }); } catch (eS) { out.stats = stats; }
+        return out;
       };
       if (gmailBtn) gmailBtn.addEventListener('click', async function () {
         if (!S.googleConfigured || !S.googleConfigured()) { S.toast('Connexion Google non configurée.', 'error'); return; }
@@ -5716,10 +5800,18 @@
             var client = google.accounts.oauth2.initTokenClient({ client_id: S.GOOGLE_CLIENT_ID, scope: 'https://www.googleapis.com/auth/gmail.readonly', callback: function (resp) { if (resp && resp.access_token) resolve(resp.access_token); else reject(new Error(resp && resp.error_description ? resp.error_description : 'Autorisation Gmail refusée.')); } });
             try { client.requestAccessToken({ prompt: 'consent' }); } catch (e) { reject(e); }
           });
-          if (gmStatus) gmStatus.textContent = 'Lecture des e-mails autorisée, analyse des factures…';
-          var cands = await S.readGmailInvoices(token);
-          if (gmStatus) gmStatus.textContent = 'Gmail lu avec ton autorisation. Factures préremplies : vérifie puis ajoute en un clic.';
-          renderInvoiceCandidates(cands);
+          if (gmStatus) gmStatus.textContent = 'Lecture des e-mails autorisée, analyse des factures en cours…';
+          var cands = await S.readGmailInvoices(token, function (done, total) {
+            if (gmStatus) gmStatus.textContent = 'Analyse Gmail en cours… ' + done + '/' + total + ' e-mail(s) vérifié(s).';
+          });
+          var gst = cands.stats || {};
+          if (cands.length) {
+            if (gmStatus) gmStatus.textContent = 'Gmail lu : ' + (gst.scanned || cands.length) + ' e-mail(s) analysé(s), ' + cands.length + ' facture(s) détectée(s). Vérifie puis ajoute en un clic.';
+          } else {
+            if (gmStatus) gmStatus.textContent = 'Gmail lu : ' + (gst.scanned || 0) + ' e-mail(s) analysé(s)' + (gst.withoutAmount ? ' · ' + gst.withoutAmount + ' facture(s) sans montant lisible (pièce jointe ou image)' : '') + (gst.failed ? ' · ' + gst.failed + ' e-mail(s) illisible(s)' : '') + '. Aucune facture avec un montant détectée.';
+          }
+          renderInvoiceCandidates(cands, true);
+          if (!cands.length && mailOut) mailOut.textContent = 'Aucune facture avec un montant détectée dans ' + (gst.scanned || 0) + ' e-mail(s) analysé(s).' + (gst.withoutAmount ? ' ' + gst.withoutAmount + ' e-mail(s) de facture sans montant lisible dans le corps (souvent une pièce jointe ou une image).' : '') + ' Tu peux aussi importer le fichier .eml ou coller le texte d’une facture.';
         } catch (err) { if (gmStatus) gmStatus.textContent = 'Lecture Gmail impossible : ' + (err && err.message ? err.message : 'autorisation ou API Gmail non activée.'); }
         gmailBtn.disabled = false;
       });
@@ -6844,7 +6936,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.8.2';
+  S.APP_VERSION = '4.8.3';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -6996,7 +7088,7 @@
 })(window.SAVELY = window.SAVELY || {});
 
 
-/* SAVELY 4.8.2 — panneau d’administration professionnel */
+/* SAVELY 4.8.3 — panneau d’administration professionnel */
 (function (S) {
   'use strict';
   var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };
