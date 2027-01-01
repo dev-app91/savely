@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.8.1';
+  S.APP_VERSION = '4.8.2';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -2303,6 +2303,10 @@
             '<a class="avatar top-avatar" href="parametres.html" aria-label="Paramètres" style="background:rgba(16,185,129,.16);color:#6EE7B7">' + ((S.account && S.account.googleSub && S.account.picture) ? '<img src="' + S.esc(S.account.picture) + '" alt="" referrerpolicy="no-referrer">' : initial) + '</a>' +
           '</div>' +
         '</header>' +
+        '<div id="globalSyncBar" class="global-sync-bar" role="region" aria-label="État de la synchronisation" hidden>' +
+          '<div class="global-sync-copy"><span class="global-sync-dot" aria-hidden="true"></span><div><strong id="globalSyncTitle">Synchronisation en attente…</strong><span id="globalSyncText" class="small muted"></span></div></div>' +
+          '<button type="button" id="globalSyncBtn" class="btn btn-soft btn-sm">Synchroniser</button>' +
+        '</div>' +
         '<main class="view" id="view" tabindex="-1"></main>' +
       '</div>' +
       '<nav class="tabbar" aria-label="Navigation">' + mobileTabs + '</nav>' +
@@ -5302,7 +5306,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.1', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.2', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5317,7 +5321,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.1', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.2', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -5584,19 +5588,8 @@
         else syncStatus.textContent = 'Synchronisation automatique activée pour ' + mail + ' — toutes tes données sont enregistrées et retrouvées sur tes appareils.';
       }
       refreshSyncUI();
-      if (syncEnableBtn) syncEnableBtn.addEventListener('click', async function () {
-        if (!S.serverSession) { if (typeof S.openCenterSyncLogin === 'function') S.openCenterSyncLogin(); else window.location.href = 'aide-ia.html'; return; }
-        syncEnableBtn.disabled = true;
-        try { await S.syncNow({ silent: true }); if (S.refresh) S.refresh(false); S.toast('Tout est synchronisé.'); }
-        catch (err) { S.toast(err && err.message ? err.message : 'Synchronisation impossible.', 'error'); }
-        if (typeof S.updateSyncUI === 'function') S.updateSyncUI();
-      });
-      if (syncNowBtn) syncNowBtn.addEventListener('click', async function () {
-        if (!S.serverSession) { S.toast('Connecte-toi avec Google pour synchroniser.', 'error'); return; }
-        syncNowBtn.disabled = true;
-        try { await S.syncNow({ silent: true }); refreshSyncUI(); S.toast('Tout est synchronisé.'); if (S.refresh) S.refresh(false); } catch (err) { S.toast(err.message || 'Synchronisation impossible.', 'error'); }
-        syncNowBtn.disabled = false;
-      });
+      if (syncEnableBtn) syncEnableBtn.addEventListener('click', function () { if (typeof S.handleSyncAction === 'function') S.handleSyncAction(syncEnableBtn); });
+      if (syncNowBtn) syncNowBtn.addEventListener('click', function () { if (typeof S.handleSyncAction === 'function') S.handleSyncAction(syncNowBtn); });
       var mailFile = view.querySelector('#mailScanFile'), mailText = view.querySelector('#mailScanText'), mailBtn = view.querySelector('#mailScanBtn'), mailOut = view.querySelector('#mailScanResults');
       var mailTimer = null, mailCandidates = [], mailEntries = [];
       function mailAddable(c) { return !S.invoiceCandidateDuplicate(c); }
@@ -5787,35 +5780,44 @@
   function renderSyncUI() {
     var el = document.getElementById('syncStatus'), cs = document.getElementById('centerSyncStatus');
     var mail = accountMail(); var st = S.syncStatus || { state: 'idle' };
-    var text = '', ctext = '';
-    if (!S.serverSession || !S.serverSession.token) {
+    var hasSession = !!(S.serverSession && S.serverSession.token);
+    var synced = hasSession && st.state === 'synced';
+    var text = '', ctext = '', gtitle = '', gtext = '', gbtn = '', gdisabled = false;
+    if (!hasSession) {
       text = 'Connecte-toi avec Google pour activer la synchronisation automatique.';
       ctext = 'Connexion Google requise pour synchroniser.';
+      gtitle = 'Sauvegarde en ligne désactivée';
+      gtext = 'Connecte-toi pour retrouver tes données sur tes autres appareils.';
+      gbtn = 'Se connecter';
     } else if (st.state === 'syncing') {
       text = 'Synchronisation en cours…'; ctext = 'Synchronisation en cours…';
+      gtitle = 'Synchronisation en cours…'; gtext = 'Envoi et vérification de tes données.'; gbtn = 'Synchronisation…'; gdisabled = true;
     } else if (st.state === 'offline') {
       text = 'Hors ligne — tes modifications sont enregistrées sur cet appareil et seront envoyées dès le retour du réseau.';
       ctext = 'Hors ligne — modifications enregistrées localement.';
+      gtitle = 'Hors ligne'; gtext = 'Modifications enregistrées sur cet appareil, envoi au retour du réseau.'; gbtn = 'Réessayer';
     } else if (st.state === 'retrying') {
       text = 'Synchronisation momentanément indisponible — nouvelle tentative automatique en cours…';
       ctext = 'Synchronisation en attente — nouvelle tentative automatique.';
+      gtitle = 'Synchronisation en attente'; gtext = 'Nouvelle tentative automatique en cours…'; gbtn = 'Réessayer maintenant';
     } else if (st.state === 'auth') {
       text = 'Session expirée — reconnecte-toi pour retrouver la synchronisation.';
       ctext = 'Session expirée — reconnexion nécessaire.';
+      gtitle = 'Session expirée'; gtext = 'Reconnecte-toi pour reprendre la synchronisation.'; gbtn = 'Se reconnecter';
     } else if (st.state === 'error') {
       text = (st.message ? st.message + ' ' : '') + 'Tes données restent enregistrées sur cet appareil.';
       ctext = 'Synchronisation impossible — données conservées localement.';
+      gtitle = 'Synchronisation impossible'; gtext = (st.message ? st.message + ' ' : '') + 'Tes données restent sur cet appareil.'; gbtn = 'Réessayer';
     } else if (st.state === 'synced') {
       text = 'Synchronisation automatique activée pour ' + mail + ' — toutes tes données sont enregistrées et retrouvées sur tes appareils.';
       ctext = 'Tout est synchronisé automatiquement pour ' + mail + '.';
     } else {
       text = 'Synchronisation prête pour ' + mail + ' — vérification en cours…';
       ctext = 'Synchronisation prête — vérification en cours.';
+      gtitle = 'Synchronisation en attente…'; gtext = 'Vérification de ta synchronisation en cours…'; gbtn = 'Synchroniser';
     }
     if (el) el.textContent = text;
     if (cs) cs.textContent = ctext;
-    var hasSession = !!(S.serverSession && S.serverSession.token);
-    var synced = hasSession && st.state === 'synced';
     var pendingBtn = document.getElementById('syncEnableBtn');
     if (pendingBtn) {
       if (synced) {
@@ -5830,15 +5832,31 @@
         else if (st.state === 'syncing') { pendingBtn.disabled = true; pendingBtn.textContent = 'Synchronisation en cours…'; }
         else if (st.state === 'offline') { pendingBtn.disabled = false; pendingBtn.textContent = 'Réessayer la synchronisation'; }
         else if (st.state === 'retrying') { pendingBtn.disabled = false; pendingBtn.textContent = 'Réessayer maintenant'; }
+        else if (st.state === 'auth') { pendingBtn.disabled = false; pendingBtn.textContent = 'Se reconnecter'; }
+        else if (st.state === 'idle') { pendingBtn.disabled = false; pendingBtn.textContent = 'Synchroniser maintenant'; }
         else { pendingBtn.disabled = false; pendingBtn.textContent = 'Réessayer la synchronisation'; }
       }
     }
     var centerBtn = document.getElementById('centerSyncBtn');
     if (centerBtn) {
-      if (!hasSession) { centerBtn.disabled = false; centerBtn.textContent = 'Se connecter'; }
-      else if (st.state === 'syncing') { centerBtn.disabled = true; centerBtn.textContent = 'Synchronisation…'; }
-      else if (!synced) { centerBtn.disabled = false; centerBtn.textContent = 'Réessayer la synchronisation'; }
-      else { centerBtn.disabled = false; centerBtn.textContent = 'Synchroniser'; }
+      if (!hasSession) { centerBtn.disabled = false; centerBtn.innerHTML = S.icon('repeat', 16) + ' Se connecter'; }
+      else if (st.state === 'syncing') { centerBtn.disabled = true; centerBtn.innerHTML = S.icon('repeat', 16) + ' Synchronisation…'; }
+      else if (st.state === 'auth') { centerBtn.disabled = false; centerBtn.innerHTML = S.icon('repeat', 16) + ' Se reconnecter'; }
+      else if (!synced) { centerBtn.disabled = false; centerBtn.innerHTML = S.icon('repeat', 16) + ' Réessayer la synchronisation'; }
+      else { centerBtn.disabled = false; centerBtn.innerHTML = S.icon('repeat', 16) + ' Synchroniser'; }
+    }
+    var gbar = document.getElementById('globalSyncBar');
+    if (gbar) {
+      if (synced) {
+        gbar.hidden = true; gbar.style.display = 'none'; gbar.setAttribute('aria-hidden', 'true');
+      } else {
+        gbar.hidden = false; gbar.style.display = ''; gbar.removeAttribute('aria-hidden');
+        gbar.setAttribute('data-state', hasSession ? st.state : 'nosession');
+        var gt = document.getElementById('globalSyncTitle'), gx = document.getElementById('globalSyncText'), gb = document.getElementById('globalSyncBtn');
+        if (gt) gt.textContent = gtitle;
+        if (gx) gx.textContent = gtext;
+        if (gb) { gb.textContent = gbtn; gb.disabled = !!gdisabled; }
+      }
     }
   }
   S.updateSyncUI = renderSyncUI;
@@ -6000,6 +6018,7 @@
   }
   function scheduleRetry() {
     if (!S.serverSession || !S.serverSession.token) return;
+    if (S.syncStatus && S.syncStatus.state === 'auth') return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (syncRetryTimer) return;
     syncRetryCount = Math.min(syncRetryCount + 1, 5);
@@ -6146,8 +6165,26 @@
   };
   S.scheduleSync = function (delay) {
     if (!S.serverSession || !S.serverSession.token) return;
+    if (S.syncStatus && S.syncStatus.state === 'auth') return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(function () { S.syncNow({ silent: true }).catch(function () {}); }, typeof delay === 'number' ? delay : 120);
+  };
+  S.handleSyncAction = async function (btn) {
+    if (!S.serverSession || !S.serverSession.token || (S.syncStatus && S.syncStatus.state === 'auth')) {
+      if (typeof S.openCenterSyncLogin === 'function') S.openCenterSyncLogin();
+      else if (typeof S.toast === 'function') S.toast('Connecte-toi avec Google pour synchroniser.', 'error');
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      await S.syncNow({ silent: true });
+      if (typeof S.refresh === 'function') S.refresh(false);
+      if (typeof S.toast === 'function') S.toast('Tout est synchronisé.');
+    } catch (err) {
+      if (typeof S.toast === 'function') S.toast(err && err.message ? err.message : 'Synchronisation impossible.', 'error');
+    }
+    renderSyncUI();
+    if (btn) btn.disabled = false;
   };
   var originalSave = S.save;
   S.save = function () {
@@ -6158,11 +6195,19 @@
   };
   if (!S._fullSyncBootHooked) {
     S._fullSyncBootHooked = true;
+    if (!S._globalSyncClickHooked) {
+      S._globalSyncClickHooked = true;
+      document.addEventListener('click', function (ev) {
+        var t = ev.target && ev.target.closest ? ev.target.closest('#globalSyncBtn') : null;
+        if (!t || t.disabled) return;
+        if (typeof S.handleSyncAction === 'function') S.handleSyncAction(t);
+      });
+    }
     setTimeout(function () { if (S.serverSession && S.state) { renderSyncUI(); S.scheduleSync(120); } else renderSyncUI(); }, 350);
     document.addEventListener('visibilitychange', function () {
       if (!S.serverSession || !S.state) return;
       if (document.hidden) {
-        if (typeof navigator === 'undefined' || navigator.onLine !== false) { if (hasUnsyncedLocal()) S.syncNow({ silent: true, background: true }).catch(function () {}); }
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) { if (!(S.syncStatus && S.syncStatus.state === 'auth') && hasUnsyncedLocal()) S.syncNow({ silent: true, background: true }).catch(function () {}); }
       } else if (typeof navigator === 'undefined' || navigator.onLine !== false) S.scheduleSync(120);
     });
     window.addEventListener('pagehide', flushOnHide);
@@ -6170,13 +6215,14 @@
     window.addEventListener('pageshow', function () { if (S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.scheduleSync(150); });
     window.addEventListener('online', function () {
       if (!S.serverSession || !S.state) return;
+      if (S.syncStatus && S.syncStatus.state === 'auth') return;
       syncRetryCount = 0; if (syncRetryTimer) { clearTimeout(syncRetryTimer); syncRetryTimer = null; }
       setSyncState('syncing', '');
       S.syncNow({ silent: true }).catch(function () {});
     });
     window.addEventListener('offline', function () { if (S.serverSession) setSyncState('offline', ''); });
     window.addEventListener('focus', function () { if (S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.scheduleSync(250); });
-    setInterval(function () { if (S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.syncNow({ silent: true, background: true }).catch(function () {}); }, 15000);
+    setInterval(function () { if (S.serverSession && S.state && !(S.syncStatus && S.syncStatus.state === 'auth') && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.syncNow({ silent: true, background: true }).catch(function () {}); }, 15000);
   }
 
   S.guessPurchaseCategory = function (store, text) {
@@ -6568,6 +6614,7 @@
     });
   };
   window.SAVELY_SYNC_NOW = async function () {
+    if (typeof S.handleSyncAction === 'function') return S.handleSyncAction(null);
     if (!S.serverSession) { S.openCenterSyncLogin(); return; }
     try {
       await S.syncNow({ silent: true });
@@ -6614,15 +6661,14 @@
         var bar = view.querySelector('.home-quiet-bar');
         if (bar) bar.insertAdjacentElement('afterend', note);
         var status = note.querySelector('#centerSyncStatus');
-        if (!S.serverSession) {
-          status.textContent = 'Connexion Google requise pour synchroniser.';
-          btn.addEventListener('click', function () { window.location.href = 'aide-ia.html'; });
-        } else {
-          if (typeof S.updateSyncUI === 'function') S.updateSyncUI(); else status.textContent = 'Synchronisation automatique activée pour ' + ((S.serverSession.account && S.serverSession.account.email) || S.serverSession.email || 'ton compte') + '.';
-          btn.addEventListener('click', function () { window.SAVELY_SYNC_NOW(); });
-        }
+        if (typeof S.updateSyncUI === 'function') S.updateSyncUI(); else status.textContent = 'Synchronisation automatique activée pour ' + ((S.serverSession.account && S.serverSession.account.email) || S.serverSession.email || 'ton compte') + '.';
+        btn.addEventListener('click', function () {
+          if (typeof S.handleSyncAction === 'function') S.handleSyncAction(btn);
+          else window.SAVELY_SYNC_NOW();
+        });
       }
     }
+    if (typeof S.updateSyncUI === 'function') { try { S.updateSyncUI(); } catch (eSyncUI) {} }
   };
   var origRender = S.renderCurrent;
   S.renderCurrent = function () { var r = origRender.apply(S, arguments); try { setTimeout(S.enhanceGlobalUI, 0); } catch (e) {} return r; };
@@ -6798,7 +6844,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.8.1';
+  S.APP_VERSION = '4.8.2';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -6950,7 +6996,7 @@
 })(window.SAVELY = window.SAVELY || {});
 
 
-/* SAVELY 4.8.1 — panneau d’administration professionnel */
+/* SAVELY 4.8.2 — panneau d’administration professionnel */
 (function (S) {
   'use strict';
   var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };

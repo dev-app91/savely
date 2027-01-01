@@ -943,3 +943,21 @@ body[data-page="dashboard"] .home-list .avatar{background:var(--accent-soft)!imp
 @media(max-width:360px){.admin-kpi{padding:11px;gap:8px}.admin-kpi-ico{width:34px;height:34px}.admin-kpi-value{font-size:18px}}
 
 #adminSection{scroll-margin-top:88px}
+
+/* SAVELY 4.8.2 — bandeau de synchronisation visible tant qu’elle n’est pas confirmée */
+.global-sync-bar{position:sticky;top:calc(60px + var(--safe-top));z-index:39;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 16px 0;padding:10px 12px;border:1px solid rgba(52,211,153,.24);border-radius:16px;background:linear-gradient(135deg,rgba(16,185,129,.12),rgba(8,17,14,.94));box-shadow:0 10px 26px rgba(0,0,0,.24);animation:syncBarIn .26s ease both}
+.global-sync-bar[hidden]{display:none!important}
+.global-sync-copy{display:flex;align-items:flex-start;gap:9px;flex:1 1 190px;min-width:0}
+.global-sync-copy>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.global-sync-copy strong{font-size:13px;font-weight:800;letter-spacing:-.01em;line-height:1.3}
+.global-sync-copy .small{font-size:11.5px;line-height:1.4}
+.global-sync-dot{flex:none;width:9px;height:9px;border-radius:50%;margin-top:5px;background:#34D399;box-shadow:0 0 0 4px rgba(52,211,153,.13)}
+.global-sync-bar[data-state="syncing"] .global-sync-dot{animation:savelySyncPulse 1s ease-in-out infinite}
+.global-sync-bar[data-state="offline"] .global-sync-dot,.global-sync-bar[data-state="retrying"] .global-sync-dot{background:#f59e0b;box-shadow:0 0 0 4px rgba(245,158,11,.14)}
+.global-sync-bar[data-state="auth"] .global-sync-dot,.global-sync-bar[data-state="error"] .global-sync-dot,.global-sync-bar[data-state="nosession"] .global-sync-dot{background:#f87171;box-shadow:0 0 0 4px rgba(248,113,113,.14)}
+#globalSyncBtn{flex:none;min-height:44px;white-space:nowrap;padding-left:16px;padding-right:16px}
+@keyframes syncBarIn{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
+@keyframes savelySyncPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.8)}}
+@media(min-width:1024px){.global-sync-bar{top:68px;margin-left:34px;margin-right:34px}}
+@media(max-width:340px){.global-sync-bar{padding:9px 10px;gap:8px}#globalSyncBtn{width:100%}}
+@media(prefers-reduced-motion:reduce){.global-sync-bar,.global-sync-dot{animation:none!important}}
