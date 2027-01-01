@@ -944,7 +944,7 @@ body[data-page="dashboard"] .home-list .avatar{background:var(--accent-soft)!imp
 
 #adminSection{scroll-margin-top:88px}
 
-/* SAVELY 4.8.6 — bandeau de synchronisation visible tant qu’elle n’est pas confirmée */
+/* SAVELY 4.8.7 — bandeau de synchronisation visible tant qu’elle n’est pas confirmée */
 .global-sync-bar{position:sticky;top:calc(60px + var(--safe-top));z-index:39;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 16px 0;padding:10px 12px;border:1px solid rgba(52,211,153,.24);border-radius:16px;background:linear-gradient(135deg,#10231d,#08110e);box-shadow:0 12px 30px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.04);animation:syncBarIn .26s ease both}
 .global-sync-bar[hidden]{display:none!important}
 .global-sync-copy{display:flex;align-items:flex-start;gap:9px;flex:1 1 190px;min-width:0}
@@ -962,7 +962,7 @@ body[data-page="dashboard"] .home-list .avatar{background:var(--accent-soft)!imp
 @media(max-width:340px){.global-sync-bar{padding:9px 10px;gap:8px}#globalSyncBtn{width:100%}}
 @media(prefers-reduced-motion:reduce){.global-sync-bar,.global-sync-dot{animation:none!important}}
 
-/* SAVELY 4.8.6 — barre de progression de la lecture Gmail */
+/* SAVELY 4.8.7 — barre de progression de la lecture Gmail */
 .gmail-progress{height:8px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:10px;position:relative}
 .gmail-progress[hidden]{display:none!important}
 .gmail-progress-bar{height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#10B981,#34D399);transition:width .18s ease}
@@ -971,7 +971,66 @@ body[data-page="dashboard"] .home-list .avatar{background:var(--accent-soft)!imp
 @keyframes gmailScanSlide{0%{transform:translateX(-105%)}100%{transform:translateX(275%)}}
 @media(prefers-reduced-motion:reduce){.gmail-progress-bar{transition:none}.gmail-progress.is-indeterminate .gmail-progress-bar{width:100%;animation:none;opacity:.75}}
 
-/* SAVELY 4.8.6 — accès direct à la facture par mail depuis le menu Plus */
+/* SAVELY 4.8.7 — accès direct à la facture par mail depuis le menu Plus */
 #mailInvoicesPanel{scroll-margin-top:calc(132px + var(--safe-top,0px))}
 @media(min-width:1024px){#mailInvoicesPanel{scroll-margin-top:150px}}
 #gmailConnectBtn{min-height:46px}
+
+/* SAVELY 4.8.7 — scan de ticket premium */
+.scan-ticket-card{position:relative;overflow:hidden;padding:16px;border-radius:20px;border:1px solid rgba(52,211,153,.2);background:radial-gradient(360px 180px at 100% 0,rgba(16,185,129,.16),transparent 70%),linear-gradient(155deg,rgba(17,30,25,.94),rgba(8,16,13,.98));box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 14px 34px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:12px;isolation:isolate}
+.scan-ticket-card::after{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(255,255,255,.05) .65px,transparent .65px);background-size:15px 15px;mask-image:linear-gradient(130deg,transparent 35%,#000);opacity:.55}
+.scan-ticket-card>*{position:relative;z-index:1}
+.scan-ticket-head{display:flex;align-items:center;gap:11px;min-width:0}
+.scan-ticket-icon{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;flex:none;color:#03130D;background:linear-gradient(145deg,#6EE7B7,#10B981 60%,#059669);box-shadow:0 8px 20px rgba(16,185,129,.24),inset 0 1px 0 rgba(255,255,255,.3)}
+.scan-ticket-copy{min-width:0;flex:1}
+.scan-ticket-copy strong{display:block;font-size:14px;font-weight:780;letter-spacing:-.015em}
+.scan-ticket-copy span{display:block;font-size:11px;color:var(--muted);margin-top:2px;line-height:1.4}
+.scan-ticket-badge{flex:none;display:inline-flex;align-items:center;padding:4px 8px;border-radius:99px;font-size:9px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#A7F3D0;background:rgba(16,185,129,.12);border:1px solid rgba(52,211,153,.24)}
+.scan-ticket-card .file-drop{background:rgba(4,10,8,.32);border-color:rgba(52,211,153,.22);padding:16px 12px;border-radius:15px}
+.scan-ticket-card .file-drop:hover,.scan-ticket-card .file-drop.hasfile{border-color:rgba(52,211,153,.55);background:rgba(16,185,129,.1)}
+.scan-ticket-card .file-drop>span:first-of-type{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(16,185,129,.12);color:var(--emerald-bright);border:1px solid rgba(52,211,153,.15)}
+.scan-ticket-preview{position:relative;border-radius:14px;overflow:hidden;border:1px solid rgba(255,255,255,.1);background:#040807;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
+.scan-ticket-preview[hidden]{display:none!important}
+.scan-ticket-preview img{width:100%;height:100%;object-fit:contain;display:block}
+.scan-ticket-preview img[hidden]{display:none!important}
+.scan-ticket-pdf{display:flex;flex-direction:column;align-items:center;gap:6px;color:#FCA5A5;font-size:11px;font-weight:650;padding:10px;text-align:center;overflow-wrap:anywhere}
+.scan-ticket-pdf[hidden]{display:none!important}
+.scan-ticket-card .field{margin:0}
+.scan-progress{display:flex;flex-direction:column;gap:6px}
+.scan-progress[hidden]{display:none!important}
+.scan-progress-top{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:var(--muted)}
+.scan-progress-top strong{color:var(--emerald-bright);font-variant-numeric:tabular-nums}
+.scan-progress-track{height:6px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}
+.scan-progress-track i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#059669,#34D399);transition:width .18s ease;box-shadow:0 0 12px rgba(52,211,153,.4)}
+.scan-ticket-actions{display:flex;gap:8px}
+.scan-ticket-actions .btn{flex:1}
+.scan-ticket-help{font-size:11px;line-height:1.5;color:var(--muted-2);margin:0}
+.ocr-result{margin-top:2px;padding:14px;border-radius:18px;border:1px solid rgba(52,211,153,.22);background:linear-gradient(155deg,rgba(16,185,129,.12),rgba(255,255,255,.025));box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+.ocr-result[hidden]{display:none!important}
+.ocr-result-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:11px}
+.ocr-result-icon{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;flex:none;background:var(--emerald);color:#03130D}
+.ocr-result-head>div:nth-child(2){flex:1;min-width:140px}
+.ocr-result-head strong{display:block;font-size:13px;font-weight:750}
+.ocr-result-head span{display:block;font-size:11px;color:var(--muted);margin-top:1px}
+.ocr-conf{flex:none;display:inline-flex;align-items:center;padding:4px 8px;border-radius:99px;font-size:10px;font-weight:750;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--muted)}
+.ocr-conf.high{color:#A7F3D0;border-color:rgba(52,211,153,.24);background:rgba(16,185,129,.12)}
+.ocr-conf.mid{color:#FDE68A;border-color:rgba(251,191,36,.24);background:var(--amber-soft)}
+.ocr-conf.low{color:#FCA5A5;border-color:rgba(248,113,113,.24);background:var(--red-soft)}
+.ocr-result-grid{display:grid;grid-template-columns:1fr;gap:7px}
+@media(min-width:420px){.ocr-result-grid{grid-template-columns:1.25fr repeat(2,minmax(0,1fr))}}
+.ocr-result-item{padding:9px 11px;border-radius:12px;background:rgba(4,10,8,.3);border:1px solid rgba(255,255,255,.06);min-width:0}
+.ocr-result-item span{display:block;font-size:9.5px;text-transform:uppercase;letter-spacing:.09em;font-weight:700;color:var(--muted-2);margin-bottom:2px}
+.ocr-result-item strong{display:block;font-size:12.5px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+.ocr-result-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px}
+.ocr-result-actions .btn{flex:1;min-width:140px}
+.scan-ticket-card.is-scanning{border-color:rgba(52,211,153,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 0 0 4px rgba(52,211,153,.07),0 16px 36px rgba(0,0,0,.2)}
+.scan-ticket-card.is-scanning .scan-ticket-icon{animation:scanTicketPulse 1.5s ease-in-out infinite}
+@keyframes scanTicketPulse{0%,100%{box-shadow:0 8px 20px rgba(16,185,129,.24),inset 0 1px 0 rgba(255,255,255,.3)}50%{box-shadow:0 8px 28px rgba(52,211,153,.5),inset 0 1px 0 rgba(255,255,255,.35)}}
+html.reduce-motion .scan-ticket-card.is-scanning .scan-ticket-icon,html.savely-reduce-motion .scan-ticket-card.is-scanning .scan-ticket-icon{animation:none}
+@media(max-width:360px){.scan-ticket-badge{display:none}.scan-ticket-card{padding:14px}}
+
+/* Scan de ticket — actions lisibles et boutons flottants masqués dans les fenêtres */
+.ocr-result-actions{flex-direction:column}
+.ocr-result-actions .btn{width:100%;min-width:0;flex:none}
+@media(min-width:520px){.ocr-result-actions{flex-direction:row}.ocr-result-actions .btn{flex:1}}
+body.no-scroll #savelyHelpBtn,body.no-scroll #savelyAiFab,body.no-scroll #savelyAdminBtn,body.no-scroll .fab{display:none!important}

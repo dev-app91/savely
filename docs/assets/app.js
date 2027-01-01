@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.8.6';
+  S.APP_VERSION = '4.8.7';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -3731,7 +3731,19 @@
   function openUploadSheet() {
     var body =
       '<form id="uploadForm" novalidate autocomplete="off"><div class="form-grid">' +
-        '<div class="field"><label>Fichiers</label><label class="file-drop"><input id="dfFiles" type="file" accept="image/*,.heic,.heif,application/pdf" multiple><span>' + S.icon('upload', 24) + '</span><strong data-file-label>Choisir des images ou des PDF</strong><span>Tu peux sélectionner plusieurs fichiers ou prendre une photo · 20 Mo max · HEIC converti automatiquement</span></label><span class="field-error" data-err="files">Choisis au moins un fichier.</span></div>' +
+        '<div class="scan-ticket-card" id="scanTicketCard">' +
+          '<div class="scan-ticket-head">' +
+            '<div class="scan-ticket-icon">' + S.icon('file-text', 21) + '</div>' +
+            '<div class="scan-ticket-copy"><strong>Scan de ticket</strong><span>Photo ou PDF · lecture privée sur cet appareil</span></div>' +
+            '<span class="scan-ticket-badge">OCR local</span>' +
+          '</div>' +
+          '<div class="scan-ticket-preview" id="scanTicketPreview" hidden><img id="scanTicketImg" alt="Aperçu du ticket sélectionné" hidden><div class="scan-ticket-pdf" id="scanTicketPdf" hidden>' + S.icon('file-text', 28) + '<span data-pdf-name>Document PDF</span></div></div>' +
+          '<div class="field"><label for="dfFiles">Fichier à lire</label><label class="file-drop"><input id="dfFiles" type="file" accept="image/*,.heic,.heif,application/pdf" multiple><span>' + S.icon('camera', 21) + '</span><strong data-file-label>Choisir une photo ou un PDF</strong><span>Plusieurs fichiers possibles · 20 Mo max · HEIC converti automatiquement</span></label><span class="field-error" data-err="files">Choisis au moins un fichier.</span></div>' +
+          '<div class="scan-progress" id="scanProgress" hidden aria-live="polite"><div class="scan-progress-top"><span id="scanProgressLabel">Préparation de la lecture…</span><strong id="scanProgressPct">0 %</strong></div><div class="scan-progress-track"><i id="scanProgressBar"></i></div></div>' +
+          '<div class="scan-ticket-actions"><button type="button" class="btn btn-primary btn-block" id="ocrUploadBtn">' + S.icon('file-text', 16) + ' Lire un ticket</button></div>' +
+          '<p class="scan-ticket-help">Le commerçant, la date et le montant sont proposés. Tu vérifies toujours avant de remplir les champs.</p>' +
+        '</div>' +
+        '<div class="ocr-result" id="ocrResult" hidden aria-live="polite"></div>' +
         '<div class="form-grid two">' +
           '<div class="field"><label for="dfCategory">Type de document</label><select class="select" id="dfCategory"><option value="ticket">Ticket de caisse</option><option value="facture">Facture</option><option value="autre">Autre document</option></select></div>' +
           '<div class="field"><label for="dfDate">Date du document</label><input class="input" id="dfDate" type="date" max="' + S.todayISO() + '" value="' + S.todayISO() + '"></div>' +
@@ -3740,7 +3752,7 @@
         '<div class="field"><label for="dfNote">Note commune <span class="opt">facultatif</span></label><input class="input" id="dfNote" type="text" maxlength="200" placeholder="Ex. cours de yoga, garantie TV…"></div>' +
         '<div class="form-note">' + S.icon('lock', 16) + '<span>Les fichiers restent sur cet appareil, sans être envoyés ni chiffrés. Tu pourras renommer et modifier les informations de chaque document après l’import.</span></div>' +
       '</div></form>';
-    var footer = '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="button" class="btn btn-soft" id="ocrUploadBtn">' + S.icon('file-text', 16) + ' Lire un ticket</button><button type="submit" form="uploadForm" id="uploadSubmit" class="btn btn-primary">' + S.icon('upload', 16) + ' Enregistrer</button>';
+    var footer = '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="uploadForm" id="uploadSubmit" class="btn btn-primary">' + S.icon('upload', 16) + ' Enregistrer</button>';
     S.openSheet({
       title: 'Ajouter un document',
       subtitle: 'Tickets, factures, PDF ou photos utiles.',
@@ -3752,26 +3764,101 @@
         var input = wrap.querySelector('#dfFiles');
         var btn = wrap.querySelector('#uploadSubmit');
         var errEl = wrap.querySelector('[data-err="files"]');
-        input.addEventListener('change', function () { errEl.classList.remove('show'); });
         var ocrBtn = wrap.querySelector('#ocrUploadBtn');
+        var scanCard = wrap.querySelector('#scanTicketCard');
+        var resultBox = wrap.querySelector('#ocrResult');
+        var progress = wrap.querySelector('#scanProgress');
+        var pBar = wrap.querySelector('#scanProgressBar');
+        var pPct = wrap.querySelector('#scanProgressPct');
+        var pLabel = wrap.querySelector('#scanProgressLabel');
+        var preview = wrap.querySelector('#scanTicketPreview');
+        var previewImg = wrap.querySelector('#scanTicketImg');
+        var previewPdf = wrap.querySelector('#scanTicketPdf');
+        var previewUrl = null;
+        function clearPreview() {
+          if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (e) {} previewUrl = null; }
+          if (previewImg) { previewImg.removeAttribute('src'); previewImg.hidden = true; }
+          if (previewPdf) previewPdf.hidden = true;
+          if (preview) preview.hidden = true;
+        }
+        function refreshPreview() {
+          clearPreview();
+          var f = input.files && input.files[0];
+          if (!f) return;
+          if (/^image\//i.test(f.type || '') && !/\.(heic|heif)$/i.test(f.name || '')) {
+            try { previewUrl = URL.createObjectURL(f); previewImg.src = previewUrl; previewImg.hidden = false; preview.hidden = false; } catch (e) {}
+          } else if (/^image\//i.test(f.type || '') || /\.(heic|heif)$/i.test(f.name || '')) {
+            if (previewPdf) { previewPdf.innerHTML = S.icon('camera', 28) + '<span>Photo du ticket prête à être lue</span>'; previewPdf.hidden = false; preview.hidden = false; }
+          } else {
+            if (previewPdf) { previewPdf.innerHTML = S.icon('file-text', 28) + '<span>' + S.esc(f.name || 'Document PDF') + '</span>'; previewPdf.hidden = false; preview.hidden = false; }
+          }
+        }
+        input.addEventListener('change', function () {
+          errEl.classList.remove('show');
+          if (resultBox) { resultBox.hidden = true; resultBox.innerHTML = ''; }
+          if (progress) progress.hidden = true;
+          refreshPreview();
+        });
+        if (window.MutationObserver) {
+          var cleanupObserver = new MutationObserver(function () {
+            if (!document.body.contains(wrap)) { clearPreview(); cleanupObserver.disconnect(); }
+          });
+          cleanupObserver.observe(document.body, { childList: true, subtree: true });
+        }
         if (ocrBtn) ocrBtn.addEventListener('click', async function () {
           var f = input.files && input.files[0];
           if (!f) { errEl.textContent = 'Choisis une image ou un PDF de ticket à lire.'; errEl.classList.add('show'); return; }
-          var old = ocrBtn.innerHTML; ocrBtn.disabled = true; ocrBtn.innerHTML = '<span class="spinner"></span> Lecture…';
-          S._ocrProgress = function (m) { if (m && m.status === 'recognizing text') ocrBtn.innerHTML = '<span class="spinner"></span> Lecture ' + Math.round((m.progress || 0) * 100) + ' %'; };
+          if (resultBox) { resultBox.hidden = true; resultBox.innerHTML = ''; }
+          var old = ocrBtn.innerHTML;
+          ocrBtn.disabled = true;
+          ocrBtn.innerHTML = '<span class="spinner"></span> Lecture du ticket…';
+          if (scanCard) scanCard.classList.add('is-scanning');
+          if (progress) { progress.hidden = false; pBar.style.width = '4%'; pPct.textContent = '0 %'; pLabel.textContent = 'Préparation de la lecture…'; }
+          S._ocrProgress = function (m) {
+            if (!m) return;
+            if (m.status === 'recognizing text') {
+              var pct = Math.max(0, Math.min(100, Math.round((m.progress || 0) * 100)));
+              if (pBar) pBar.style.width = Math.max(4, pct) + '%';
+              if (pPct) pPct.textContent = pct + ' %';
+              if (pLabel) pLabel.textContent = 'Lecture du ticket…';
+            } else if (m.status === 'loading language traineddata' || m.status === 'loading language traineddata (from cache)' || m.status === 'initializing api') {
+              if (pLabel) pLabel.textContent = 'Préparation du moteur OCR…';
+            }
+          };
           try {
             var res = await S.ocrTicket(f);
-            var confidence = res.confidence ? '\nFiabilité OCR : ' + res.confidence + ' %' : '';
-            var msg = 'Informations détectées — vérifie-les avant d’enregistrer :\n' + (res.store ? 'Commerçant : ' + res.store + '\n' : '') + (res.date ? 'Date : ' + res.date + '\n' : '') + (res.amount != null ? 'Montant : ' + String(res.amount).replace('.', ',') + ' €' : 'Montant non détecté') + confidence;
-            if (window.confirm(msg)) {
-              if (res.date) wrap.querySelector('#dfDate').value = res.date;
-              if (res.amount != null && res.amount >= 0) wrap.querySelector('#dfAmount').value = String(res.amount);
-              if (res.store) wrap.querySelector('#dfNote').value = res.store.slice(0, 200);
-              var cat = wrap.querySelector('#dfCategory'); if (cat) cat.value = 'ticket';
+            var confidence = Number(res.confidence) || 0;
+            var confClass = confidence >= 80 ? 'high' : confidence >= 55 ? 'mid' : 'low';
+            var confLabel = confidence ? 'Fiabilité OCR ' + confidence + ' %' : 'Fiabilité non évaluée';
+            var dateLabel = res.date ? S.esc(S.fmtDate(res.date)) : 'Non détectée';
+            var amountLabel = res.amount != null && res.amount >= 0 ? S.esc(S.money(res.amount)) : 'Non détecté';
+            if (resultBox) {
+              resultBox.innerHTML = '<div class="ocr-result-head"><div class="ocr-result-icon">' + S.icon('check', 18) + '</div><div><strong>Ticket lu</strong><span>Vérifie les informations avant de les utiliser.</span></div><span class="ocr-conf ' + confClass + '">' + confLabel + '</span></div>' +
+                '<div class="ocr-result-grid">' +
+                  '<div class="ocr-result-item"><span>Commerçant</span><strong>' + (res.store ? S.esc(res.store) : 'Non détecté') + '</strong></div>' +
+                  '<div class="ocr-result-item"><span>Date</span><strong>' + dateLabel + '</strong></div>' +
+                  '<div class="ocr-result-item"><span>Montant</span><strong>' + amountLabel + '</strong></div>' +
+                '</div>' +
+                '<div class="ocr-result-actions"><button type="button" class="btn btn-primary btn-sm" id="ocrApplyBtn">' + S.icon('check', 15) + ' Utiliser ces informations</button><button type="button" class="btn btn-ghost btn-sm" id="ocrIgnoreBtn">Ignorer</button></div>';
+              resultBox.hidden = false;
+              var applyBtn = resultBox.querySelector('#ocrApplyBtn');
+              if (applyBtn) applyBtn.addEventListener('click', function () {
+                if (res.date) wrap.querySelector('#dfDate').value = res.date;
+                if (res.amount != null && res.amount >= 0) wrap.querySelector('#dfAmount').value = String(res.amount);
+                if (res.store) wrap.querySelector('#dfNote').value = res.store.slice(0, 200);
+                var cat = wrap.querySelector('#dfCategory'); if (cat) cat.value = 'ticket';
+                resultBox.hidden = true;
+                S.toast('Informations du ticket utilisées — vérifie puis enregistre.');
+              });
+              var ignoreBtn = resultBox.querySelector('#ocrIgnoreBtn');
+              if (ignoreBtn) ignoreBtn.addEventListener('click', function () { resultBox.hidden = true; });
+              try { resultBox.scrollIntoView({ block: 'nearest' }); } catch (e) {}
             }
           } catch (err) { S.toast(err && err.message ? err.message : 'Lecture impossible.', 'error'); }
           S._ocrProgress = null;
           ocrBtn.disabled = false; ocrBtn.innerHTML = old;
+          if (scanCard) scanCard.classList.remove('is-scanning');
+          if (progress) progress.hidden = true;
         });
         form.addEventListener('submit', async function (e) {
           e.preventDefault();
@@ -5368,7 +5455,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.6', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.7', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5383,7 +5470,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.6', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.7', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -7131,7 +7218,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.8.6';
+  S.APP_VERSION = '4.8.7';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -7283,7 +7370,7 @@
 })(window.SAVELY = window.SAVELY || {});
 
 
-/* SAVELY 4.8.6 — panneau d’administration professionnel */
+/* SAVELY 4.8.7 — panneau d’administration professionnel */
 (function (S) {
   'use strict';
   var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };
