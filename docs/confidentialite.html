@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; img-src 'self' data: blob: https://*.googleusercontent.com https://accounts.google.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' https://accounts.google.com https://challenges.cloudflare.com; connect-src 'self' blob: https://savely-email-verify.mahe-savely.workers.dev https://accounts.google.com https://challenges.cloudflare.com; frame-src 'self' blob: https://accounts.google.com https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; img-src 'self' data: blob: https://*.googleusercontent.com https://accounts.google.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' https://accounts.google.com https://gmail.googleapis.com https://challenges.cloudflare.com; connect-src 'self' blob: https://savely-email-verify.mahe-savely.workers.dev https://accounts.google.com https://gmail.googleapis.com https://challenges.cloudflare.com; frame-src 'self' blob: https://accounts.google.com https://gmail.googleapis.com https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'">
 <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
@@ -12,11 +12,11 @@
 <meta property="og:title" content="Confidentialité & données — SAVELY">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="fr_FR">
-<link rel="manifest" href="./manifest.webmanifest?v=3.6.0">
+<link rel="manifest" href="./manifest.webmanifest?v=3.7.0">
 <link rel="icon" href="./favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./assets/app.css?v=3.6.0">
+<link rel="stylesheet" href="./assets/app.css?v=3.7.0">
 <style>
 .legal-wrap{max-width:820px;margin:0 auto;padding:26px 18px 60px}
 .legal-top{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:24px}
@@ -125,7 +125,7 @@
     <h2>3 bis. Comptes synchronisés et Aide IA</h2>
       <p>Si tu te connectes avec Google, SAVELY crée ou retrouve un compte sur le Worker Cloudflare : adresse e-mail, prénom, rôle éventuel (<strong>admin</strong> uniquement pour l’adresse configurée par le propriétaire), identifiant Google et empreinte de session hachée. Le mot de passe n’est jamais stocké en clair. Les messages envoyés à la page Aide IA sont transmis au service Workers AI de Cloudflare pour générer la réponse ; ils ne sont pas enregistrés dans ta base locale. N’écris jamais de mot de passe, de numéro de carte bancaire ou de secret dans l’assistant.</p>
       <p><strong>Synchronisation des abonnements :</strong> elle est désactivée par défaut et ne s’active qu’après ta confirmation explicite. Seuls le nom, le montant, la fréquence, la catégorie, l’échéance, le statut et une note de chaque abonnement sont envoyés et stockés dans Cloudflare KV sous ton compte serveur ; tu peux la désactiver à tout moment.</p>
-      <p><strong>Factures par e-mail :</strong> SAVELY ne se connecte pas à ta boîte mail et la lecture automatique est désactivée. Les textes ou fichiers .eml que tu colles sont analysés localement dans ton navigateur ; aucune facture n’est ajoutée sans ta confirmation.</p>
+      <p><strong>Factures par e-mail :</strong> SAVELY ne lit jamais ta boîte mail sans ton accord. La connexion à Gmail est optionnelle et demande ton autorisation Google en lecture seule (scope Gmail) ; les e-mails lus servent uniquement à proposer des factures dans ton navigateur, ne sont pas stockés par SAVELY, et aucune facture n’est ajoutée avant que tu répondes Oui. Pour Apple/iCloud, aucun accès automatique n’est possible depuis un site : tu peux copier l’e-mail ou importer un fichier .eml, analysé localement.</p>
       <h2>4. Ce que le serveur protège — et ce qu’il ne fait pas</h2>
     <p>Ce dispositif empêche qu’un code soit fabriqué ou contourné dans le navigateur pour une inscription ordinaire : seul le Worker peut créer et valider un code, et il applique lui-même les limites et les tentatives.</p>
     <ul>

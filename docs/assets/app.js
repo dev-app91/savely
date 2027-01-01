@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.6.0';
+  S.APP_VERSION = '3.7.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -1161,7 +1161,6 @@
 
     function googleBlock() {
       return '<div class="google-slot" id="googleSlot" aria-label="Connexion avec Google"></div>' +
-        '<button type="button" class="btn btn-ghost btn-block" data-action="apple-signin" style="margin-top:8px" aria-label="Continuer avec Apple — configuration requise">' + S.icon('shield', 16) + ' Continuer avec Apple</button>' +
         '<div class="auth-divider">ou avec ton e-mail</div>';
     }
     function mountGoogle() {
@@ -5024,7 +5023,7 @@
         '<p class="small muted" style="line-height:1.55;margin-bottom:10px">La lecture automatique de ta boîte mail est <strong>désactivée</strong> : SAVELY ne lit jamais tes e-mails sans ton accord. Colle le texte d’un e-mail de facture ou choisis un fichier <strong>.eml</strong> / <strong>.txt</strong> ; les factures détectées te sont proposées et rien n’est ajouté avant ta confirmation.</p>' +
         '<div class="field"><label for="mailScanFile">Fichier e-mail <span class="opt">facultatif</span></label><input id="mailScanFile" class="input" type="file" accept=".eml,.txt,message/rfc822,text/plain"></div>' +
         '<div class="field" style="margin-top:8px"><label for="mailScanText">Ou colle le texte de l’e-mail</label><textarea id="mailScanText" class="input" rows="3" placeholder="Objet : Votre facture ... Montant : 19,99 € ..." style="min-height:76px"></textarea></div>' +
-        '<div class="action-row" style="margin-top:9px"><button type="button" id="mailScanBtn" class="btn btn-primary btn-sm">' + S.icon('search', 15) + ' Analyser</button></div><div id="mailScanResults" class="small" style="margin-top:10px"></div></section>';
+        '<div class="action-row" style="margin-top:9px"><button type="button" id="mailScanBtn" class="btn btn-primary btn-sm">' + S.icon('search', 15) + ' Analyser le texte</button><button type="button" id="gmailConnectBtn" class="btn btn-soft btn-sm">' + S.icon('mail', 15) + ' Lire ma boîte Gmail</button></div><div id="gmStatus" class="small muted" style="margin-top:8px">Gmail : connexion avec ton autorisation Google (lecture seule). Apple/iCloud : Apple n’autorise pas un site à lire iCloud Mail ; sur iPhone, copie l’e-mail ou importe le fichier .eml ci-dessus.</div><div id="mailScanResults" class="small" style="margin-top:10px"></div></section>';
       if (acc && acc.role === 'admin') {
         html += '<section class="panel" aria-label="Administration des comptes" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('shield', 18) + ' Administration des comptes serveur</div></div><div id="adminStats" class="small muted" style="margin-bottom:10px"></div><button type="button" id="adminLoad" class="btn btn-soft btn-sm">Afficher les comptes</button><div id="adminUsers" class="small" style="margin-top:10px"></div></section>';
       }
@@ -5091,10 +5090,58 @@
           var card = document.createElement('div'); card.style.cssText = 'padding:10px;border:1px solid rgba(255,255,255,.09);border-radius:14px;margin-bottom:8px';
           var title = document.createElement('div'); title.style.fontWeight = '700'; title.textContent = c.name; card.appendChild(title);
           var meta = document.createElement('div'); meta.className = 'small muted'; meta.style.margin = '4px 0 8px'; meta.textContent = c.store + ' · ' + c.amount.toFixed(2).replace('.', ',') + ' € · ' + c.date; card.appendChild(meta);
-          var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary btn-sm'; add.textContent = 'Ajouter cet achat'; add.addEventListener('click', function () { S.addInvoiceCandidate(c); add.disabled = true; add.textContent = 'Ajouté ✓'; S.toast('Achat ajouté depuis la facture — à vérifier dans Achats.'); if (S.refresh) S.refresh(); }); card.appendChild(add);
-          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.style.marginLeft = '6px'; skip.textContent = 'Ignorer'; skip.addEventListener('click', function () { card.remove(); }); card.appendChild(skip);
+          var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary btn-sm'; add.textContent = 'Oui, ajouter'; add.addEventListener('click', function () { S.addInvoiceCandidate(c); add.disabled = true; add.textContent = 'Ajouté ✓'; S.toast('Achat ajouté depuis la facture — à vérifier dans Achats.'); if (S.refresh) S.refresh(); }); card.appendChild(add);
+          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.style.marginLeft = '6px'; skip.textContent = 'Non'; skip.addEventListener('click', function () { card.remove(); }); card.appendChild(skip);
           mailOut.appendChild(card);
         });
+      });
+      var gmailBtn = view.querySelector('#gmailConnectBtn'), gmStatus = view.querySelector('#gmStatus');
+      function renderInvoiceCandidates(candidates) {
+        if (!mailOut) return; mailOut.textContent = '';
+        if (!candidates.length) { mailOut.textContent = 'Aucune facture détectée.'; return; }
+        var note = document.createElement('div'); note.className = 'small muted'; note.style.marginBottom = '8px'; note.textContent = candidates.length + ' facture' + (candidates.length > 1 ? 's' : '') + ' détectée' + (candidates.length > 1 ? 's' : '') + ' — réponds Oui pour ajouter ou Non pour ignorer.'; mailOut.appendChild(note);
+        candidates.forEach(function (c) {
+          var card = document.createElement('div'); card.style.cssText = 'padding:10px;border:1px solid rgba(255,255,255,.09);border-radius:14px;margin-bottom:8px';
+          var title = document.createElement('div'); title.style.fontWeight = '700'; title.textContent = c.name; card.appendChild(title);
+          var meta = document.createElement('div'); meta.className = 'small muted'; meta.style.margin = '4px 0 8px'; meta.textContent = c.store + ' · ' + c.amount.toFixed(2).replace('.', ',') + ' € · ' + c.date; card.appendChild(meta);
+          var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary btn-sm'; add.textContent = 'Oui, ajouter'; add.addEventListener('click', function () { S.addInvoiceCandidate(c); add.disabled = true; add.textContent = 'Ajouté ✓'; S.toast('Achat ajouté depuis la facture — à vérifier dans Achats.'); if (S.refresh) S.refresh(); }); card.appendChild(add);
+          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.style.marginLeft = '6px'; skip.textContent = 'Non'; skip.addEventListener('click', function () { card.remove(); }); card.appendChild(skip);
+          mailOut.appendChild(card);
+        });
+      }
+      S.readGmailInvoices = async function (accessToken) {
+        var h = { Authorization: 'Bearer ' + accessToken };
+        var q = encodeURIComponent('(facture OR invoice OR reçu OR receipt OR paiement OR payment OR abonnement)');
+        var listRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=20&q=' + q, { headers: h });
+        var list = await listRes.json(); if (!listRes.ok) throw new Error((list.error && list.error.message) || 'Accès Gmail refusé.');
+        var out = [];
+        for (var i = 0; i < (list.messages || []).slice(0, 12).length; i++) {
+          var msg = list.messages[i]; var mr = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/' + msg.id + '?format=full', { headers: h }); if (!mr.ok) continue; var md = await mr.json();
+          var headers = (md.payload && md.payload.headers) || []; var getH = function (name) { var f = headers.filter(function (x) { return String(x.name).toLowerCase() === name.toLowerCase(); })[0]; return f ? f.value : ''; };
+          var body = '';
+          function walk(part) { if (!part) return; if (part.mimeType === 'text/plain' && part.body && part.body.data) { try { var b64 = part.body.data.replace(/-/g, '+').replace(/_/g, '/'); body += '\n' + decodeURIComponent(escape(atob(b64))); } catch (e) {} } (part.parts || []).forEach(walk); }
+          walk(md.payload);
+          var text = 'De: ' + getH('From') + '\nObjet: ' + getH('Subject') + '\nDate: ' + getH('Date') + '\n\n' + (body || md.snippet || '');
+          var cands = S.parseInvoiceEmail(text); cands.forEach(function (c) { c.note = 'Facture Gmail — à vérifier avant validation'; out.push(c); });
+        }
+        var seen = {}; return out.filter(function (c) { var k = c.store + '|' + c.amount + '|' + c.date; if (seen[k]) return false; seen[k] = true; return true; }).slice(0, 15);
+      };
+      if (gmailBtn) gmailBtn.addEventListener('click', async function () {
+        if (!S.googleConfigured || !S.googleConfigured()) { S.toast('Connexion Google non configurée.', 'error'); return; }
+        gmailBtn.disabled = true; if (gmStatus) gmStatus.textContent = 'Ouverture de l’autorisation Google…';
+        try {
+          var google = await S.loadGoogleIdentity();
+          if (!google || !google.accounts || !google.accounts.oauth2) throw new Error('Google OAuth indisponible.');
+          var token = await new Promise(function (resolve, reject) {
+            var client = google.accounts.oauth2.initTokenClient({ client_id: S.GOOGLE_CLIENT_ID, scope: 'https://www.googleapis.com/auth/gmail.readonly', callback: function (resp) { if (resp && resp.access_token) resolve(resp.access_token); else reject(new Error(resp && resp.error_description ? resp.error_description : 'Autorisation Gmail refusée.')); } });
+            try { client.requestAccessToken({ prompt: 'consent' }); } catch (e) { reject(e); }
+          });
+          if (gmStatus) gmStatus.textContent = 'Lecture des e-mails autorisée, analyse des factures…';
+          var cands = await S.readGmailInvoices(token);
+          if (gmStatus) gmStatus.textContent = 'Gmail lu avec ton autorisation. Réponds Oui ou Non pour chaque facture.';
+          renderInvoiceCandidates(cands);
+        } catch (err) { if (gmStatus) gmStatus.textContent = 'Lecture Gmail impossible : ' + (err && err.message ? err.message : 'autorisation ou API Gmail non activée.'); }
+        gmailBtn.disabled = false;
       });
       var adminLoad = view.querySelector('#adminLoad');
       if (adminLoad) adminLoad.addEventListener('click', async function () {
@@ -5204,9 +5251,6 @@
       }
     } catch (e) {}
     return r;
-  };
-  S.actions['apple-signin'] = function () {
-    S.toast('Connexion Apple indisponible : elle nécessite un compte Apple Developer (Service ID et clé privée Apple). Aucun faux bouton n’est activé.', 'error');
   };
 })(window.SAVELY = window.SAVELY || {});
 
