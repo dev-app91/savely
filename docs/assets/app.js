@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.7.0';
+  S.APP_VERSION = '4.8.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -2865,74 +2865,298 @@
     { name: 'Tinder', category: 'Autre', re: /\btinder\b/i },
     { name: 'Le Monde', category: 'Presse', re: /\ble\s*monde\b/i },
     { name: 'Le Figaro', category: 'Presse', re: /\ble\s*figaro\b/i },
-    { name: 'Mediapart', category: 'Presse', re: /\bmediapart\b/i }
+    { name: 'Mediapart', category: 'Presse', re: /\bmediapart\b/i },
+    { name: 'Le Parisien', category: 'Presse', re: /\ble\s*parisien\b/i },
+    { name: 'Les Échos', category: 'Presse', re: /\bles\s*echos\b|\bles\s*échos\b/i },
+    { name: 'L’Équipe', category: 'Presse', re: /\bl.?equipe\b|\bl.?équipe\b/i },
+    { name: 'Apple One', category: 'Streaming', re: /\bapple\s*one\b/i },
+    { name: 'Amazon Music', category: 'Musique', re: /\bamazon\s*music\b/i },
+    { name: 'Audible', category: 'Musique', re: /\baudible\b/i },
+    { name: 'Kindle Unlimited', category: 'Autre', re: /\bkindle\s*unlimited\b/i },
+    { name: 'Crunchyroll', category: 'Streaming', re: /\bcrunchyroll\b/i },
+    { name: 'Twitch', category: 'Streaming', re: /\btwitch\b/i },
+    { name: 'Molotov', category: 'Streaming', re: /\bmolotov\b/i },
+    { name: 'MyCanal', category: 'Streaming', re: /\bmycanal\b/i },
+    { name: 'RTL+', category: 'Streaming', re: /\brtl\s*\+|\brtlplus\b/i },
+    { name: 'Canva', category: 'Logiciels', re: /\bcanva\b/i },
+    { name: 'Notion', category: 'Logiciels', re: /\bnotion\b/i },
+    { name: 'ChatGPT', category: 'Logiciels', re: /\b(chatgpt|openai)\b/i },
+    { name: 'Claude Pro', category: 'Logiciels', re: /\b(claude\s+(pro|max)|anthropic)\b/i },
+    { name: 'GitHub', category: 'Logiciels', re: /\bgithub\b/i },
+    { name: 'Babbel', category: 'Logiciels', re: /\bbabbel\b/i },
+    { name: 'Duolingo', category: 'Logiciels', re: /\bduolingo\b/i },
+    { name: 'PlayStation Plus', category: 'Autre', re: /\b(playstation\s*(plus|premium|essential|extra|deluxe)|ps\s*plus)\b/i },
+    { name: 'Xbox Game Pass', category: 'Autre', re: /\bxbox\s*game\s*pass\b/i },
+    { name: 'Nintendo Switch Online', category: 'Autre', re: /\bnintendo\s*switch\s*online\b/i },
+    { name: 'Google Play Pass', category: 'Autre', re: /\bgoogle\s*play\s*pass\b/i },
+    { name: 'Uber One', category: 'Autre', re: /\buber\s*one\b/i },
+    { name: 'Deliveroo Plus', category: 'Autre', re: /\bdeliveroo\s*(plus|premium)\b/i },
+    { name: 'Fitness Park', category: 'Sport', re: /\bfitness\s*park\b/i },
+    { name: 'Keep Cool', category: 'Sport', re: /\bkeep\s*cool\b/i },
+    { name: 'Sosh', category: 'Autre', re: /\bsosh\b/i },
+    { name: 'RED by SFR', category: 'Autre', re: /\bred\s*by\s*sfr\b/i }
   ];
-  function amountsIn(text) {
-    var out = [], m, re = /(?:€|EUR|\$|USD|£|GBP)\s*([0-9]{1,4}(?:[.,][0-9]{1,2})?)|([0-9]{1,4}(?:[.,][0-9]{1,2})?)\s*(?:€|EUR|\$|USD|£|GBP)/gi;
-    while ((m = re.exec(text))) {
-      var v = parseFloat(String(m[1] || m[2]).replace(',', '.'));
-      if (isFinite(v) && v >= 0.5 && v < 5000 && out.indexOf(v) < 0) out.push(v);
+  S.SERVICE_CATALOG = SERVICE_CATALOG;
+  function utf8FromBinary(bin) {
+    try { var bytes = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i) & 255; return new TextDecoder('utf-8').decode(bytes); } catch (e) { return bin; }
+  }
+  function decodeB64Text(value) {
+    try { var b = String(value || '').replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; return utf8FromBinary(atob(b)); } catch (e) { return ''; }
+  }
+  function decodeQpText(value) {
+    var raw;
+    try { raw = new TextEncoder().encode(String(value || '')); } catch (e) { raw = null; }
+    if (!raw) return String(value || '');
+    var bytes = [];
+    for (var i = 0; i < raw.length; i++) {
+      if (raw[i] === 61) {
+        if (raw[i + 1] === 10) { i++; continue; }
+        if (raw[i + 1] === 13 && raw[i + 2] === 10) { i += 2; continue; }
+        var h = String.fromCharCode(raw[i + 1] || 0) + String.fromCharCode(raw[i + 2] || 0);
+        if (/^[0-9A-Fa-f]{2}$/.test(h)) { bytes.push(parseInt(h, 16)); i += 2; continue; }
+      }
+      bytes.push(raw[i]);
     }
+    try { return new TextDecoder('utf-8').decode(new Uint8Array(bytes)); } catch (e2) { return String(value || ''); }
+  }
+  function decodeHeaderWords(value) {
+    return String(value || '').replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, function (_, cs, enc, val) {
+      if (/^b$/i.test(enc)) return decodeB64Text(val);
+      if (/^q$/i.test(enc)) return decodeQpText(val.replace(/_/g, ' '));
+      return val;
+    });
+  }
+  function decodeHtmlEntities(value) {
+    var map = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', euro: '€', ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', hellip: '…', copy: '©', reg: '®', deg: '°', agrave: 'à', aacute: 'á', acirc: 'â', auml: 'ä', ccedil: 'ç', egrave: 'è', eacute: 'é', ecirc: 'ê', euml: 'ë', icirc: 'î', iuml: 'ï', ograve: 'ò', oacute: 'ó', ocirc: 'ô', ouml: 'ö', ugrave: 'ù', uacute: 'ú', ucirc: 'û', uuml: 'ü', yuml: 'ÿ', oelig: 'œ', aelig: 'æ' };
+    return String(value || '').replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, function (m, code) {
+      if (code.charAt(0) === '#') { try { var n = code.charAt(1).toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10); return isFinite(n) ? String.fromCharCode(n) : m; } catch (e) { return m; } }
+      var v = map[code.toLowerCase()]; return v != null ? v : m;
+    });
+  }
+  function htmlToPlain(value) {
+    var s = String(value || '');
+    s = s.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, ' ');
+    s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr|li|h[1-6]|table|section|article|blockquote)>/gi, '\n').replace(/<\/td>|<\/th>/gi, '  ');
+    s = s.replace(/<[^>]+>/g, ' ');
+    s = decodeHtmlEntities(s).replace(/\u00a0/g, ' ');
+    s = s.replace(/[ \t]+/g, ' ').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n');
+    return s.trim();
+  }
+  function parseMimeEntity(raw, depth) {
+    var norm = String(raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    var sep = norm.indexOf('\n\n');
+    var head = sep > 0 ? norm.slice(0, sep) : '';
+    var lines = head ? head.split('\n') : [];
+    var looksLikeHeaders = head && lines.every(function (l) { return /^[A-Za-z0-9-]+:/.test(l) || /^[ \t]/.test(l); });
+    if (!looksLikeHeaders || depth > 5) {
+      var plain = /<(html|body|div|p|table|br)\b/i.test(norm) && !/^De\s*:/im.test(norm) ? htmlToPlain(norm) : norm;
+      return { headers: {}, text: plain.trim(), ctype: /<(html|body|div|p|table)\b/i.test(norm) ? 'text/html' : 'text/plain' };
+    }
+    var headers = {};
+    head.replace(/\n[ \t]+/g, ' ').split('\n').forEach(function (line) { var k = line.indexOf(':'); if (k > 0) headers[line.slice(0, k).trim().toLowerCase()] = line.slice(k + 1).trim(); });
+    var body = norm.slice(sep + 2);
+    var ct = headers['content-type'] || 'text/plain';
+    var boundaryMatch = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(ct);
+    if (boundaryMatch) {
+      var boundary = boundaryMatch[1] || boundaryMatch[2];
+      var parts = body.split('--' + boundary);
+      var items = [];
+      parts.slice(1).forEach(function (part) {
+        if (part.indexOf('--') === 0) return;
+        var clean = part.replace(/^\n/, '');
+        if (/content-disposition:\s*attachment/i.test(clean)) return;
+        var parsed = parseMimeEntity(clean, (depth || 0) + 1);
+        if (parsed && parsed.text && parsed.text.trim()) items.push(parsed);
+      });
+      var plainItems = items.filter(function (x) { return /text\/plain/i.test(x.ctype || ''); });
+      var htmlItems = items.filter(function (x) { return /text\/html/i.test(x.ctype || ''); });
+      var chosen = plainItems.length ? plainItems : (htmlItems.length ? htmlItems : items);
+      return { headers: headers, text: chosen.map(function (x) { return x.text; }).join('\n').trim(), ctype: chosen.length ? chosen[0].ctype : 'text/plain' };
+    }
+    var cte = String(headers['content-transfer-encoding'] || '').toLowerCase();
+    var text = body;
+    if (cte.indexOf('base64') >= 0) text = decodeB64Text(body.replace(/\n/g, ''));
+    else if (cte.indexOf('quoted-printable') >= 0) text = decodeQpText(body);
+    var ctype = /text\/html/i.test(ct) || (/<html|<body|<div|<table|<p\b/i.test(text) && !/^De\s*:/im.test(text)) ? 'text/html' : 'text/plain';
+    if (ctype === 'text/html') text = htmlToPlain(text);
+    return { headers: headers, text: String(text || '').trim(), ctype: ctype };
+  }
+  S.emailToText = function (raw) {
+    var input = String(raw == null ? '' : raw).replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (!input) return '';
+    var parsed = parseMimeEntity(input, 0);
+    var h = parsed.headers || {};
+    var from = decodeHeaderWords(h.from || h.de || h['reply-to'] || '');
+    var subject = decodeHeaderWords(h.subject || h.objet || '');
+    var rawDate = h.date || '';
+    var dateLabel = rawDate;
+    if (rawDate) { var dt = new Date(rawDate); if (!isNaN(dt.getTime())) dateLabel = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); }
+    var body = parsed.text || '';
+    var headLines = [];
+    if (from) headLines.push('De: ' + from);
+    if (subject) headLines.push('Objet: ' + subject);
+    if (dateLabel) headLines.push('Date: ' + dateLabel);
+    return (headLines.length ? headLines.join('\n') + '\n\n' : '') + body;
+  };
+  function normNumbers(text) { return String(text || '').replace(/[\u00a0\u202f\u2009]/g, ' '); }
+  function amountsIn(text) {
+    var clean = normNumbers(text), out = [], m;
+    var re = /(?:€|EUR|\$|USD|£|GBP)\s*([0-9]{1,4}(?:[ .][0-9]{3})*(?:[.,][0-9]{1,2})?)|([0-9]{1,4}(?:[ .][0-9]{3})*(?:[.,][0-9]{1,2})?)\s*(?:€|EUR|\$|USD|£|GBP|par\s+mois|\/mois|par\s+an|\/an|par\s+semaine|\/semaine|par\s+trimestre|\/trimestre)/gi;
+    function push(v) { v = parseFloat(String(v).replace(/ /g, '').replace(',', '.')); if (isFinite(v) && v >= 0.5 && v < 5000 && out.indexOf(v) < 0) out.push(v); }
+    while ((m = re.exec(clean))) push(m[1] || m[2]);
     return out;
   }
   function frequencyIn(text) {
-    if (/\b(par\s+semaine|chaque\s+semaine|hebdomadaire|weekly|\/semaine)\b/i.test(text)) return 'weekly';
-    if (/\b(par\s+trimestre|chaque\s+trimestre|trimestriel|quarterly|\/trimestre)\b/i.test(text)) return 'quarterly';
-    if (/\b(tous\s+les\s+6\s+mois|par\s+semestre|semestriel|semiannual|\/semestre)\b/i.test(text)) return 'semiannual';
-    if (/\b(par\s+an|par\s+ann[eé]e|chaque\s+ann[eé]e|annuel(?:le)?|yearly|annual|\/an)\b/i.test(text)) return 'yearly';
-    if (/\b(par\s+mois|chaque\s+mois|mensuel(?:le)?|monthly|\/mois)\b/i.test(text)) return 'monthly';
+    var t = String(text || '');
+    if (/\b(par\s+semaine|chaque\s+semaine|toutes\s+les\s+semaines?|hebdomadaire|weekly|\/semaine)\b/i.test(t)) return 'weekly';
+    if (/\b(par\s+trimestre|chaque\s+trimestre|tous\s+les\s+3\s+mois|trimestriel(?:le)?|quarterly|\/trimestre)\b/i.test(t)) return 'quarterly';
+    if (/\b(tous\s+les\s+6\s+mois|par\s+semestre|chaque\s+semestre|semestriel(?:le)?|semiannual|\/semestre)\b/i.test(t)) return 'semiannual';
+    if (/\b(par\s+an|par\s+ann[eé]e|chaque\s+ann[eé]e|tous\s+les\s+ans?|tous\s+les\s+12\s+mois|annuel(?:le)?|yearly|annual|\/an)\b/i.test(t)) return 'yearly';
+    if (/\b(par\s+mois|chaque\s+mois|tous\s+les\s+mois|mensuel(?:le)?|monthly|\/mois)\b/i.test(t)) return 'monthly';
     return '';
   }
-  function dateNearRenewal(text) {
-    var kw = /prochain|prochaine|renouvel|r[eé]abonn|next\s+payment|renews|se\s+termine|fin\s+d.essai|trial\s+ends/i;
-    var re = /(\d{4})-(\d{2})-(\d{2})|(\d{2})[\/.-](\d{2})[\/.-](\d{4})/g, m;
-    while ((m = re.exec(text))) {
-      var iso = m[1] ? m[1] + '-' + m[2] + '-' + m[3] : m[6] + '-' + m[5] + '-' + m[4];
-      var around = text.slice(Math.max(0, m.index - 90), Math.min(text.length, m.index + 90));
-      if (kw.test(around) && S.parseISO(iso)) {
-        var d = S.diffDays(S.todayISO(), iso);
-        if (d !== null && d >= 0 && d <= 550) return iso;
+  var MONTHS = { janvier: 1, janv: 1, january: 1, jan: 1, fevrier: 2, 'février': 2, fevr: 2, 'févr': 2, february: 2, feb: 2, mars: 3, march: 3, mar: 3, avril: 4, apr: 4, april: 4, mai: 5, may: 5, juin: 6, jun: 6, june: 6, juillet: 7, juil: 7, jul: 7, july: 7, aout: 8, 'août': 8, august: 8, aug: 8, septembre: 9, sept: 9, sep: 9, september: 9, octobre: 10, oct: 10, october: 10, novembre: 11, nov: 11, november: 11, decembre: 12, 'décembre': 12, dec: 12, december: 12 };
+  function validIso(y, m, d) {
+    y = Number(y); m = Number(m); d = Number(d);
+    if (!(y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return '';
+    var dt = new Date(y, m - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return '';
+    return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+  function possibleDates(text) {
+    var out = [], s = String(text || ''), m;
+    var re = /\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b|\b(\d{1,2})(?:er)?\s+([A-Za-zÀ-ÿ]{3,12})\.?\s+(\d{4})\b|\b([A-Za-z]{3,12})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/g;
+    while ((m = re.exec(s))) {
+      var iso = '';
+      if (m[1]) iso = validIso(m[1], m[2], m[3]);
+      else if (m[4]) iso = validIso(m[6], m[5], m[4]);
+      else if (m[7]) { var mon = MONTHS[S.norm(m[8])] || MONTHS[String(m[8]).toLowerCase()]; if (mon) iso = validIso(m[9], mon, m[7]); }
+      else if (m[10]) { var mon2 = MONTHS[S.norm(m[10])] || MONTHS[String(m[10]).toLowerCase()]; if (mon2) iso = validIso(m[11], mon2, m[12]); }
+      if (iso) out.push({ iso: iso, index: m.index, end: m.index + m[0].length });
+    }
+    return out;
+  }
+  S.emailPossibleDates = possibleDates;
+  function addPeriod(iso, frequency) {
+    var d = S.parseISO(iso); if (!d) return '';
+    var days = { weekly: 7 }[frequency];
+    if (days) d.setDate(d.getDate() + days);
+    else {
+      var months = { monthly: 1, quarterly: 3, semiannual: 6, yearly: 12 }[frequency] || 1;
+      var day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + months);
+      var last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); d.setDate(Math.min(day, last));
+    }
+    return S.toISO(d);
+  }
+  function nextFutureDate(baseIso, frequency, explicit) {
+    var iso = explicit === true ? baseIso : (explicit || baseIso); if (!S.parseISO(iso)) return '';
+    var freq = frequency || 'monthly';
+    if (explicit) {
+      var d = S.diffDays(S.todayISO(), iso);
+      if (d !== null && d >= 0) return iso;
+    }
+    var guard = 0;
+    if (!explicit) { do { iso = addPeriod(iso, freq); guard++; } while (guard < 36 && iso <= S.todayISO()); }
+    else { while (guard < 36 && iso < S.todayISO()) { iso = addPeriod(iso, freq); guard++; } }
+    return iso;
+  }
+  function dateNearRenewal(text, frequency, fallbackIso) {
+    var s = String(text || '');
+    var kw = /prochain|prochaine|renouvel|r[eé]abonn|next\s+(payment|renewal)|renews|se\s+termine|fin\s+d.essai|trial\s+ends|sera\s+pr[eé]lev|pr[eé]l[eè]vement|date\s+de\s+renouvellement|expire|expiration|valable\s+jusqu/i;
+    var dates = possibleDates(s);
+    for (var i = 0; i < dates.length; i++) {
+      var dd = dates[i]; var before = s.slice(Math.max(0, dd.index - 56), dd.index).replace(/\s+/g, ' '); var after = s.slice(dd.end, Math.min(s.length, dd.end + 18));
+      if (/(?:Date|Envoy[eé]|Sent|Le)\s*:\s*$/i.test(before)) continue;
+      if (kw.test(before.slice(-42)) || kw.test(before) || kw.test(after)) {
+        var out = nextFutureDate(dd.iso, frequency, true);
+        if (out) return out;
       }
     }
+    if (fallbackIso && S.parseISO(fallbackIso)) return nextFutureDate(fallbackIso, frequency, false);
+    var earlier = dates.filter(function (x) { return x.iso <= S.todayISO(); })[0] || dates[0];
+    if (earlier) return nextFutureDate(earlier.iso, frequency, false);
     return '';
+  }
+  function emailDateFrom(text) {
+    var m = String(text || '').match(/^(?:Date|Envoyé|Sent|Le)\s*:\s*(.+)$/im);
+    if (!m) return '';
+    var raw = m[1].trim(); var iso = raw.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+    if (iso && S.parseISO(iso[1])) return iso[1];
+    var d = new Date(raw); if (!isNaN(d.getTime())) return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    var ds = possibleDates(raw); return ds.length ? ds[0].iso : '';
   }
   function detectSubscriptions(text) {
     var candidates = [], seen = {};
-    function addCandidate(svc, amount, freq, line) {
-      var key = S.norm(svc.name);
-      if (seen[key]) return;
+    function addCandidate(svc, amount, freq, line, nextDate) {
+      var key = S.norm(svc.name || svc.title || '');
+      if (!key || seen[key]) return;
       seen[key] = true;
-      candidates.push({ name: svc.name, category: svc.category, amount: amount, frequency: freq || 'monthly', nextDate: '', excerpt: String(line || '').trim().slice(0, 150) });
+      var fq = freq || 'monthly';
+      var estimated = false;
+      if (!nextDate) { nextDate = nextFutureDate(S.todayISO(), fq, false); estimated = !!nextDate; }
+      candidates.push({ name: svc.name || svc.title, category: svc.category || 'Autre', amount: amount, frequency: fq, nextDate: nextDate || '', estimated: estimated, excerpt: String(line || '').replace(/\s+/g, ' ').trim().slice(0, 150) });
     }
-    var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var raw = String(text || '');
+    var lines = raw.split(/\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var fallbackDate = emailDateFrom(raw);
     lines.forEach(function (line) {
       var svc = null;
-      for (var i = 0; i < SERVICE_CATALOG.length; i++) { if (SERVICE_CATALOG[i].re.test(line)) { svc = SERVICE_CATALOG[i]; break; } }
+      for (var i = 0; i < SERVICE_CATALOG.length; i++) { if (SERVICE_CATALOG[i].re.test(line) && !seen[S.norm(SERVICE_CATALOG[i].name)]) { svc = SERVICE_CATALOG[i]; break; } }
       if (!svc) return;
       var amts = amountsIn(line);
+      var ctx = line;
+      var idx = lines.indexOf(line);
+      if (!amts.length && idx >= 0) {
+        var near = lines.slice(idx + 1, idx + 5).join('\n');
+        amts = amountsIn(near); if (amts.length) ctx = line + '\n' + near;
+        if (!amts.length) { var nearBefore = lines.slice(Math.max(0, idx - 2), idx).join('\n'); amts = amountsIn(nearBefore); if (amts.length) ctx = nearBefore + '\n' + line; }
+      }
       if (!amts.length) return;
-      addCandidate(svc, amts[0], frequencyIn(line) || frequencyIn(text), line);
+      var freq = frequencyIn(ctx) || frequencyIn(raw) || 'monthly';
+      var localCtx = idx >= 0 ? lines.slice(idx, idx + 8).join('\n') : line;
+      var next = dateNearRenewal(localCtx, freq, fallbackDate);
+      addCandidate(svc, amts[0], freq, line, next);
     });
-    if (!candidates.length) {
-      var firstSvc = null;
-      for (var j = 0; j < SERVICE_CATALOG.length; j++) { if (SERVICE_CATALOG[j].re.test(text)) { firstSvc = SERVICE_CATALOG[j]; break; } }
-      var allAmounts = amountsIn(text);
-      if (firstSvc && allAmounts.length) addCandidate(firstSvc, allAmounts[0], frequencyIn(text), text);
-    }
-    var next = dateNearRenewal(text);
-    candidates.forEach(function (c) { c.nextDate = next; });
-    return candidates;
+    // Services présents dans l'e-mail mais dont le montant est sur une autre ligne ou un autre bloc
+    SERVICE_CATALOG.forEach(function (svc) {
+      if (seen[S.norm(svc.name)]) return;
+      var m = svc.re.exec(raw); if (!m) return;
+      var start = m.index;
+      var region = raw.slice(Math.max(0, start - 250), Math.min(raw.length, start + 1200));
+      var amts = amountsIn(region); if (!amts.length) return;
+      var freq = frequencyIn(region) || frequencyIn(raw) || 'monthly';
+      var next = dateNearRenewal(region, freq, fallbackDate);
+      addCandidate(svc, amts[0], freq, raw.slice(Math.max(0, start - 70), start + 130), next);
+    });
+    // Lignes personnalisées : « Nom du service 12,99 € par mois »
+    lines.forEach(function (line) {
+      var amts = amountsIn(line); if (!amts.length) return;
+      var freq = frequencyIn(line); if (!freq && !/abonnement|subscription|renouvel/i.test(line)) return;
+      var known = false;
+      for (var i = 0; i < SERVICE_CATALOG.length; i++) { if (SERVICE_CATALOG[i].re.test(line)) { known = true; break; } }
+      if (known) return;
+      var before = line.split(/[0-9]|€|EUR|\$|£/)[0].replace(/^(mon|notre|votre)\s+/i, '').replace(/[|•:–—-]+$/g, '').replace(/\s+/g, ' ').trim();
+      if (before.length < 2 || before.length > 60) return;
+      if (!/[A-Za-zÀ-ÿ]{2,}/.test(before)) return;
+      if (/^(montant|total|prix|tarif|paiement|facture|re[çc]u|abonnement|co[uû]t|somme|tva|sous[- ]total|reste|solde|[eé]ch[eé]ance|date|objet|de|from|bonjour|merci)\b/i.test(before)) return;
+      var idxC = lines.indexOf(line); var localC = idxC >= 0 ? lines.slice(idxC, idxC + 8).join('\n') : line;
+      var next = dateNearRenewal(localC, freq || 'monthly', fallbackDate);
+      addCandidate({ name: before.slice(0, 60), category: 'Autre' }, amts[0], freq || 'monthly', line, next);
+    });
+    return candidates.slice(0, 20);
   }
+  S.detectSubscriptionsFromEmail = function (raw) { return detectSubscriptions(S.emailToText(raw)); };
+  S.detectSubscriptions = detectSubscriptions;
 
   function openEmailImport() {
-    var body = '<div class="note-box">Colle le texte d’un e-mail de confirmation, d’une facture ou une liste comme « Netflix 13,49 € par mois ». L’analyse se fait entièrement dans ton navigateur.</div>' +
-      '<div class="field" style="margin-top:12px"><label for="impText">Texte à analyser</label><textarea class="textarea" id="impText" rows="8" placeholder="Ex. Votre abonnement Netflix sera renouvelé le 05/01/2027 pour 13,49 € par mois…"></textarea></div>' +
-      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Choisir un fichier<input id="impFile" type="file" accept=".txt,.eml,.html,text/plain,message/rfc822,text/html" hidden></label><span class="tiny muted">Fichier texte, e-mail exporté (.eml) ou HTML</span></div>' +
-      '<div class="form-note" style="margin-top:12px">' + S.icon('info', 16) + '<span>SAVELY ne se connecte pas à ton compte Apple ou Google et ne lit pas ta boîte mail. Tu fournis uniquement le texte que tu veux analyser.</span></div>' +
+    var body = '<div class="note-box">Colle le texte d’un e-mail de confirmation, d’une facture ou dépose un fichier <strong>.eml</strong>, <strong>.txt</strong> ou <strong>.html</strong>. L’analyse se lance automatiquement et reste entièrement dans ton navigateur.</div>' +
+      '<div class="field" style="margin-top:12px"><label for="impText">Texte de l’e-mail (ou dépose un fichier)</label><textarea class="textarea" id="impText" rows="8" placeholder="Colle ici l’e-mail reçu (objet, expéditeur, montants…). L’analyse démarre toute seule."></textarea></div>' +
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Choisir un fichier<input id="impFile" type="file" accept=".txt,.eml,.html,.htm,text/plain,message/rfc822,text/html" hidden></label><span class="tiny muted">Le fichier est analysé dès qu’il est choisi · 2 Mo max</span></div>' +
+      '<div class="form-note" style="margin-top:12px">' + S.icon('shield', 16) + '<span>SAVELY ne se connecte pas à ton compte Apple ou Google et ne lit pas ta boîte mail. Tu fournis uniquement le texte que tu veux analyser.</span></div>' +
       '<div id="impResults" style="margin-top:14px"></div>';
     S.openSheet({
       title: 'Importer depuis un e-mail',
-      subtitle: 'Détection locale et vérifiable avant ajout',
+      subtitle: 'Analyse automatique, vérification avant ajout',
       size: 'wide',
       body: body,
       footer: '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="button" class="btn btn-primary" id="impAnalyze">' + S.icon('search', 16) + ' Analyser le texte</button>',
@@ -2942,26 +3166,51 @@
         var fileEl = wrap.querySelector('#impFile');
         var analyzeBtn = wrap.querySelector('#impAnalyze');
         var lastCandidates = [];
+        var debounce = null;
         fileEl.addEventListener('change', async function () {
           var file = fileEl.files && fileEl.files[0]; if (!file) return;
           if (file.size > 2 * 1024 * 1024) { S.toast('Fichier trop volumineux : 2 Mo maximum pour un texte.', 'error'); fileEl.value = ''; return; }
-          try { textEl.value = await file.text(); S.toast('Fichier chargé : clique sur « Analyser le texte ».'); } catch (e) { S.toast('Impossible de lire ce fichier.', 'error'); }
+          try {
+            var raw = await file.text();
+            textEl.value = S.emailToText(raw);
+            renderCandidates(true);
+            S.toast('Fichier analysé automatiquement.');
+          } catch (e) { S.toast('Impossible de lire ce fichier.', 'error'); }
         });
-        function renderCandidates() {
+        textEl.addEventListener('input', function () {
+          clearTimeout(debounce);
+          debounce = setTimeout(function () { if (textEl.value.trim().length >= 8) renderCandidates(true); }, 420);
+        });
+        textEl.addEventListener('paste', function () {
+          clearTimeout(debounce);
+          debounce = setTimeout(function () { if (textEl.value.trim().length >= 8) renderCandidates(true); }, 80);
+        });
+        function renderCandidates(auto) {
           var text = textEl.value.trim();
-          if (!text) { S.toast('Colle un texte ou choisis un fichier.', 'error'); textEl.focus(); return; }
-          lastCandidates = detectSubscriptions(text);
+          if (!text) { if (!auto) { S.toast('Colle un texte ou choisis un fichier.', 'error'); textEl.focus(); } results.innerHTML = ''; return; }
+          var decoded = S.emailToText(text);
+          lastCandidates = detectSubscriptions(decoded);
           if (!lastCandidates.length) {
+            if (auto && text.length < 25) { results.innerHTML = ''; return; }
             results.innerHTML = '<div class="empty" style="padding:22px 14px"><div class="empty-ico">' + S.icon('search', 23) + '</div><h3>Aucun abonnement reconnu</h3><p>Essaie de garder le nom du service et le montant sur la même ligne, par exemple « Spotify 10,99 € par mois ».</p></div>';
             return;
           }
           var rows = lastCandidates.map(function (c, i) {
             var dup = S.state.subscriptions.some(function (sub) { return S.norm(sub.name) === S.norm(c.name); });
             var fr = S.FREQUENCIES[c.frequency] || S.FREQUENCIES.monthly;
-            return '<label class="imp-cand"><input type="checkbox" data-imp-check="' + i + '"' + (dup ? ' disabled' : ' checked') + '><span class="stat-ico ico-emerald">' + S.icon('repeat', 17) + '</span><div class="row-main"><div class="row-title">' + S.esc(c.name) + ' <span class="badge ' + (dup ? 'badge-gray' : 'badge-green') + '">' + (dup ? 'Déjà présent' : S.esc(c.category)) + '</span></div><div class="row-sub">' + S.money(c.amount) + ' · ' + S.esc(fr.label) + ' → ' + S.money(c.amount * fr.perMonth) + ' / mois' + (c.nextDate ? ' · prochaine échéance ' + S.fmtDate(c.nextDate) : ' · échéance à compléter') + '</div></div></label>';
+            return '<label class="imp-cand"><input type="checkbox" data-imp-check="' + i + '"' + (dup ? ' disabled' : ' checked') + '><span class="stat-ico ico-emerald">' + S.icon('repeat', 17) + '</span><div class="row-main"><div class="row-title">' + S.esc(c.name) + ' <span class="badge ' + (dup ? 'badge-gray' : 'badge-green') + '">' + (dup ? 'Déjà présent' : S.esc(c.category)) + '</span></div><div class="row-sub">' + S.money(c.amount) + ' · ' + S.esc(fr.label) + ' → ' + S.money(c.amount * fr.perMonth) + ' / mois' + (c.nextDate ? ' · prochaine échéance ' + S.fmtDate(c.nextDate) + (c.estimated ? ' <span class="tiny muted">(estimée)</span>' : '') : '') + '</div></div></label>';
           }).join('');
-          results.innerHTML = '<div class="small muted" style="margin-bottom:8px">' + lastCandidates.length + ' ' + S.plural(lastCandidates.length, 'abonnement détecté', 'abonnements détectés') + ' · vérifie avant d’ajouter</div><div class="imp-list">' + rows + '</div><button type="button" class="btn btn-primary btn-block" id="impAddBtn" style="margin-top:12px">' + S.icon('plus', 16) + ' Ajouter la sélection</button>';
-          results.querySelector('#impAddBtn').addEventListener('click', function () {
+          results.innerHTML = '<div class="small muted" style="margin-bottom:8px">' + lastCandidates.length + ' ' + S.plural(lastCandidates.length, 'abonnement détecté', 'abonnements détectés') + ' · tout est prérempli, décoche ce que tu ne veux pas</div><div class="imp-list">' + rows + '</div><button type="button" class="btn btn-primary btn-block" id="impAddBtn" style="margin-top:12px">' + S.icon('plus', 16) + ' Tout ajouter</button>';
+          var addBtn = results.querySelector('#impAddBtn');
+          function updateCount() {
+            var checks = results.querySelectorAll('[data-imp-check]:not(:disabled)');
+            var n = 0; checks.forEach(function (c) { if (c.checked) n += 1; });
+            addBtn.innerHTML = S.icon('plus', 16) + ' ' + (n ? 'Tout ajouter (' + n + ')' : 'Ajouter la sélection');
+            addBtn.disabled = !n;
+          }
+          results.querySelectorAll('[data-imp-check]').forEach(function (chk) { chk.addEventListener('change', updateCount); });
+          updateCount();
+          addBtn.addEventListener('click', function () {
             var checks = results.querySelectorAll('[data-imp-check]');
             var added = 0;
             checks.forEach(function (chk) {
@@ -2969,17 +3218,17 @@
               var c = lastCandidates[Number(chk.getAttribute('data-imp-check'))];
               if (!c) return;
               if (S.state.subscriptions.some(function (sub) { return S.norm(sub.name) === S.norm(c.name); })) return;
-              S.state.subscriptions.push({ id: S.uid('sub'), name: c.name.slice(0, 80), amount: Math.round(Number(c.amount) * 100) / 100, frequency: c.frequency, category: c.category, nextDate: c.nextDate || '', status: 'active', lastUsed: '', note: 'Importé depuis un texte le ' + S.fmtDate(S.todayISO()), payments: [], createdAt: Date.now(), updatedAt: Date.now() });
+              S.state.subscriptions.push({ id: S.uid('sub'), name: c.name.slice(0, 80), amount: Math.round(Number(c.amount) * 100) / 100, frequency: c.frequency, category: c.category, nextDate: c.nextDate || '', status: 'active', lastUsed: '', note: 'Importé depuis un e-mail le ' + S.fmtDate(S.todayISO()), payments: [], createdAt: Date.now(), updatedAt: Date.now() });
               added += 1;
             });
             if (!added) { S.toast('Aucun nouvel abonnement sélectionné.', 'error'); return; }
             S.save();
             S.closeSheet(wrap);
             S.refresh(true);
-            S.toast(added + ' ' + S.plural(added, 'abonnement importé', 'abonnements importés') + '. Vérifie les échéances.');
+            S.toast(added + ' ' + S.plural(added, 'abonnement importé', 'abonnements importés') + '.');
           });
         }
-        analyzeBtn.addEventListener('click', renderCandidates);
+        analyzeBtn.addEventListener('click', function () { clearTimeout(debounce); renderCandidates(false); });
       }
     });
   }
@@ -5053,7 +5302,7 @@
     if (ocrLibPromise) return ocrLibPromise;
     ocrLibPromise = new Promise(function (resolve, reject) {
       var sc = document.createElement('script');
-      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.7.0', document.baseURI).href;
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.8.0', document.baseURI).href;
       sc.async = true;
       sc.onload = function () {
         if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
@@ -5068,7 +5317,7 @@
   S.ocrImageText = async function (source, onProgress) {
     var lib = await S.ensureOcrLib();
     if (!S._ocrWorkerPromise) {
-      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.7.0', document.baseURI).href;
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.8.0', document.baseURI).href;
       var corePath = new URL('./assets/vendor/', document.baseURI).href;
       var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
       S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
@@ -5232,9 +5481,9 @@
         '<p class="small muted" style="line-height:1.55;margin-bottom:10px">Tes abonnements, achats, garanties, retours, promotions, notifications et préférences sont synchronisés automatiquement avec ton compte serveur sécurisé (Cloudflare KV) et retrouvés sur tes autres appareils.</p>' +
         '<div class="action-row"><button type="button" id="syncEnableBtn" class="btn btn-soft btn-sm" style="display:none" aria-hidden="true">Synchronisation automatique</button><button type="button" id="syncNowBtn" class="btn btn-ghost btn-sm">' + S.icon('repeat', 15) + ' Synchroniser maintenant</button></div><div id="syncStatus" class="small muted" style="margin-top:9px"></div></section>';
       html += '<section class="panel" aria-label="Factures par e-mail" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('file-text', 18) + ' Factures depuis mes e-mails</div></div>' +
-        '<p class="small muted" style="line-height:1.55;margin-bottom:10px">La lecture automatique de ta boîte mail est <strong>désactivée</strong> : SAVELY ne lit jamais tes e-mails sans ton accord. Colle le texte d’un e-mail de facture ou choisis un fichier <strong>.eml</strong> / <strong>.txt</strong> ; les factures détectées te sont proposées et rien n’est ajouté avant ta confirmation.</p>' +
-        '<div class="field"><label for="mailScanFile">Fichier e-mail <span class="opt">facultatif</span></label><input id="mailScanFile" class="input" type="file" accept=".eml,.txt,message/rfc822,text/plain"></div>' +
-        '<div class="field" style="margin-top:8px"><label for="mailScanText">Ou colle le texte de l’e-mail</label><textarea id="mailScanText" class="input" rows="3" placeholder="Objet : Votre facture ... Montant : 19,99 € ..." style="min-height:76px"></textarea></div>' +
+        '<p class="small muted" style="line-height:1.55;margin-bottom:10px">La lecture automatique de ta boîte mail reste <strong>désactivée sans ton accord</strong>. Dépose un fichier <strong>.eml</strong>, <strong>.txt</strong> ou <strong>.html</strong>, ou colle le texte d’un e-mail : l’analyse se lance automatiquement. Les factures détectées sont préremplies (nom, commerçant, montant, date, catégorie) et rien n’est ajouté avant ta confirmation.</p>' +
+        '<div class="field"><label for="mailScanFile">Fichier e-mail <span class="opt">facultatif</span></label><input id="mailScanFile" class="input" type="file" accept=".eml,.txt,.html,.htm,message/rfc822,text/plain,text/html"></div>' +
+        '<div class="field" style="margin-top:8px"><label for="mailScanText">Ou colle le texte de l’e-mail</label><textarea id="mailScanText" class="input" rows="3" placeholder="Colle ici l’e-mail de facture : l’analyse démarre automatiquement." style="min-height:76px"></textarea></div>' +
         '<div class="action-row" style="margin-top:9px"><button type="button" id="mailScanBtn" class="btn btn-primary btn-sm">' + S.icon('search', 15) + ' Analyser le texte</button><button type="button" id="gmailConnectBtn" class="btn btn-soft btn-sm">' + S.icon('mail', 15) + ' Lire ma boîte Gmail</button></div><div id="gmStatus" class="small muted" style="margin-top:8px">Gmail : connexion avec ton autorisation Google (lecture seule). Apple/iCloud : Apple n’autorise pas un site à lire iCloud Mail ; sur iPhone, copie l’e-mail ou importe le fichier .eml ci-dessus.</div><div id="mailScanResults" class="small" style="margin-top:10px"></div></section>';
       if (acc && acc.role === 'admin') {
         html += '<section class="panel admin-panel" id="adminSection" aria-label="Administration SAVELY" style="margin-top:14px">' +
@@ -5330,6 +5579,7 @@
       function refreshSyncUI() {
         if (!syncStatus) return;
         if (syncEnableBtn) { syncEnableBtn.style.display = 'none'; syncEnableBtn.setAttribute('aria-hidden', 'true'); }
+        if (typeof S.updateSyncUI === 'function') { S.updateSyncUI(); return; }
         var mail = (S.serverSession && S.serverSession.account && S.serverSession.account.email) || (S.serverSession && S.serverSession.email) || 'ton compte';
         if (!S.serverSession) syncStatus.textContent = 'Connecte-toi avec Google pour activer la synchronisation automatique.';
         else syncStatus.textContent = 'Synchronisation automatique activée pour ' + mail + ' — toutes tes données sont enregistrées et retrouvées sur tes appareils.';
@@ -5342,51 +5592,120 @@
         syncNowBtn.disabled = false;
       });
       var mailFile = view.querySelector('#mailScanFile'), mailText = view.querySelector('#mailScanText'), mailBtn = view.querySelector('#mailScanBtn'), mailOut = view.querySelector('#mailScanResults');
-      if (mailFile) mailFile.addEventListener('change', async function () { var f = mailFile.files && mailFile.files[0]; if (!f) return; if (f.size > 300000) { S.toast('Fichier trop volumineux (300 Ko max).', 'error'); return; } try { mailText.value = await f.text(); } catch (e) { S.toast('Lecture du fichier impossible.', 'error'); } });
-      if (mailBtn) mailBtn.addEventListener('click', function () {
-        if (!mailOut) return; var candidates = S.parseInvoiceEmail(mailText.value);
-        mailOut.textContent = '';
-        if (!candidates.length) { mailOut.textContent = 'Aucune facture détectée. Vérifie que l’e-mail contient un montant et le mot facture, reçu ou paiement.'; return; }
-        var note = document.createElement('div'); note.className = 'small muted'; note.style.marginBottom = '8px'; note.textContent = candidates.length + ' facture' + (candidates.length > 1 ? 's' : '') + ' détectée' + (candidates.length > 1 ? 's' : '') + ' — rien n’est ajouté sans ta confirmation.'; mailOut.appendChild(note);
-        candidates.forEach(function (c, i) {
-          var card = document.createElement('div'); card.style.cssText = 'padding:10px;border:1px solid rgba(255,255,255,.09);border-radius:14px;margin-bottom:8px';
+      var mailTimer = null, mailCandidates = [], mailEntries = [];
+      function mailAddable(c) { return !S.invoiceCandidateDuplicate(c); }
+      function renderInvoiceCandidates(list, auto) {
+        if (!mailOut) return; mailOut.textContent = ''; mailCandidates = (list || []).slice(); mailEntries = [];
+        if (!mailCandidates.length) {
+          if (!auto || (mailText && mailText.value.trim().length >= 25)) mailOut.textContent = 'Aucune facture détectée. Vérifie que l’e-mail contient un montant et le mot facture, reçu, paiement ou commande.';
+          return;
+        }
+        var note = document.createElement('div'); note.className = 'small muted'; note.style.marginBottom = '8px';
+        note.textContent = mailCandidates.length + ' facture' + (mailCandidates.length > 1 ? 's' : '') + ' détectée' + (mailCandidates.length > 1 ? 's' : '') + ' · nom, commerçant, montant, date et catégorie sont préremplis. Rien n’est ajouté sans ta confirmation.';
+        mailOut.appendChild(note);
+        var bulk = null;
+        function updateBulk() {
+          if (!bulk) return;
+          var n = mailEntries.filter(function (e) { return !e.skipped && !e.added && mailOut.contains(e.card); }).length;
+          bulk.disabled = !n;
+          bulk.textContent = n > 1 ? 'Tout ajouter (' + n + ')' : 'Ajouter la facture';
+          if (!n) bulk.textContent = 'Factures traitées';
+        }
+        function markDuplicate(e) {
+          e.added = true; e.addBtn.disabled = true; e.addBtn.textContent = 'Déjà enregistré ✓';
+          if (e.dupBadge) { e.dupBadge.hidden = false; }
+        }
+        function addEntry(e) {
+          if (e.added || e.skipped) return false;
+          if (S.invoiceCandidateDuplicate(e.c)) { markDuplicate(e); updateBulk(); return false; }
+          var ok = S.addInvoiceCandidate(e.c);
+          if (ok) { e.added = true; e.addBtn.disabled = true; e.addBtn.textContent = 'Ajouté ✓'; if (S.toast) S.toast('Achat ajouté — catégorie et date préremplies.'); }
+          else { markDuplicate(e); }
+          updateBulk();
+          return ok;
+        }
+        var duplicates = mailCandidates.filter(function (c) { return !mailAddable(c); }).length;
+        if (mailCandidates.length > 1 || duplicates < mailCandidates.length) {
+          bulk = document.createElement('button'); bulk.type = 'button'; bulk.className = 'btn btn-primary btn-sm'; bulk.style.marginBottom = '10px';
+          bulk.addEventListener('click', function () {
+            var added = 0;
+            mailEntries.forEach(function (e) { if (!e.skipped && !e.added && mailOut.contains(e.card) && addEntry(e)) added += 1; });
+            if (added) S.toast(added + ' ' + S.plural(added, 'achat ajouté', 'achats ajoutés') + ' depuis les factures.');
+            else S.toast('Ces factures sont déjà enregistrées dans tes achats.');
+          });
+          mailOut.appendChild(bulk);
+        }
+        mailCandidates.forEach(function (c) {
+          var card = document.createElement('div'); card.className = 'mail-inv-card'; card.style.cssText = 'padding:11px;border:1px solid rgba(255,255,255,.09);border-radius:14px;margin-bottom:8px';
           var title = document.createElement('div'); title.style.fontWeight = '700'; title.textContent = c.name; card.appendChild(title);
-          var meta = document.createElement('div'); meta.className = 'small muted'; meta.style.margin = '4px 0 8px'; meta.textContent = c.store + ' · ' + c.amount.toFixed(2).replace('.', ',') + ' € · ' + c.date; card.appendChild(meta);
-          var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary btn-sm'; add.textContent = 'Oui, ajouter'; add.addEventListener('click', function () { S.addInvoiceCandidate(c); add.disabled = true; add.textContent = 'Ajouté ✓'; S.toast('Achat ajouté depuis la facture — à vérifier dans Achats.'); if (S.refresh) S.refresh(); }); card.appendChild(add);
-          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.style.marginLeft = '6px'; skip.textContent = 'Non'; skip.addEventListener('click', function () { card.remove(); }); card.appendChild(skip);
-          mailOut.appendChild(card);
+          var meta = document.createElement('div'); meta.className = 'small muted'; meta.style.margin = '4px 0 7px';
+          meta.textContent = c.store + ' · ' + Number(c.amount || 0).toFixed(2).replace('.', ',') + ' € · ' + S.fmtDate(c.date) + ' · ' + (c.category || 'Autre');
+          card.appendChild(meta);
+          var badges = document.createElement('div'); badges.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px';
+          var catBadge = document.createElement('span'); catBadge.className = 'badge badge-green'; catBadge.textContent = c.category || 'Autre'; badges.appendChild(catBadge);
+          if (c.isSubscription) { var subBadge = document.createElement('span'); subBadge.className = 'badge badge-blue'; subBadge.textContent = 'Abonnement probable'; badges.appendChild(subBadge); }
+          var dupBadge = document.createElement('span'); dupBadge.className = 'badge badge-gray'; dupBadge.textContent = 'Déjà enregistré'; dupBadge.hidden = mailAddable(c); badges.appendChild(dupBadge);
+          card.appendChild(badges);
+          var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary btn-sm'; add.textContent = mailAddable(c) ? 'Oui, ajouter' : 'Déjà enregistré ✓'; add.disabled = !mailAddable(c);
+          var entry = { c: c, card: card, addBtn: add, dupBadge: dupBadge, added: false, skipped: false };
+          add.addEventListener('click', function () { addEntry(entry); });
+          card.appendChild(add);
+          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.style.marginLeft = '6px'; skip.textContent = 'Non'; skip.addEventListener('click', function () { entry.skipped = true; card.remove(); updateBulk(); }); card.appendChild(skip);
+          mailOut.appendChild(card); mailEntries.push(entry);
+          if (!mailAddable(c)) entry.added = true;
         });
+        updateBulk();
+      }
+      function analyzeMail(auto) {
+        if (!mailOut || !mailText) return;
+        var text = mailText.value.trim();
+        if (!text) { if (!auto) S.toast('Colle un texte ou choisis un fichier.', 'error'); mailOut.textContent = ''; return; }
+        renderInvoiceCandidates(S.parseInvoiceEmail(text), auto);
+      }
+      if (mailFile) mailFile.addEventListener('change', async function () {
+        var f = mailFile.files && mailFile.files[0]; if (!f) return;
+        if (f.size > 2 * 1024 * 1024) { S.toast('Fichier trop volumineux (2 Mo max).', 'error'); mailFile.value = ''; return; }
+        try { var rawMail = await f.text(); mailText.value = S.emailToText(rawMail); analyzeMail(true); S.toast('Fichier analysé automatiquement.'); } catch (e) { S.toast('Lecture du fichier impossible.', 'error'); }
       });
+      if (mailText) {
+        mailText.addEventListener('input', function () { clearTimeout(mailTimer); mailTimer = setTimeout(function () { if (mailText.value.trim().length >= 8) analyzeMail(true); }, 420); });
+        mailText.addEventListener('paste', function () { clearTimeout(mailTimer); mailTimer = setTimeout(function () { if (mailText.value.trim().length >= 8) analyzeMail(true); }, 80); });
+      }
+      if (mailBtn) mailBtn.addEventListener('click', function () { clearTimeout(mailTimer); analyzeMail(false); });
       var gmailBtn = view.querySelector('#gmailConnectBtn'), gmStatus = view.querySelector('#gmStatus');
-      function renderInvoiceCandidates(candidates) {
-        if (!mailOut) return; mailOut.textContent = '';
-        if (!candidates.length) { mailOut.textContent = 'Aucune facture détectée.'; return; }
-        var note = document.createElement('div'); note.className = 'small muted'; note.style.marginBottom = '8px'; note.textContent = candidates.length + ' facture' + (candidates.length > 1 ? 's' : '') + ' détectée' + (candidates.length > 1 ? 's' : '') + ' — réponds Oui pour ajouter ou Non pour ignorer.'; mailOut.appendChild(note);
-        candidates.forEach(function (c) {
-          var card = document.createElement('div'); card.style.cssText = 'padding:10px;border:1px solid rgba(255,255,255,.09);border-radius:14px;margin-bottom:8px';
-          var title = document.createElement('div'); title.style.fontWeight = '700'; title.textContent = c.name; card.appendChild(title);
-          var meta = document.createElement('div'); meta.className = 'small muted'; meta.style.margin = '4px 0 8px'; meta.textContent = c.store + ' · ' + c.amount.toFixed(2).replace('.', ',') + ' € · ' + c.date; card.appendChild(meta);
-          var add = document.createElement('button'); add.type = 'button'; add.className = 'btn btn-primary btn-sm'; add.textContent = 'Oui, ajouter'; add.addEventListener('click', function () { S.addInvoiceCandidate(c); add.disabled = true; add.textContent = 'Ajouté ✓'; S.toast('Achat ajouté depuis la facture — à vérifier dans Achats.'); if (S.refresh) S.refresh(); }); card.appendChild(add);
-          var skip = document.createElement('button'); skip.type = 'button'; skip.className = 'btn btn-ghost btn-sm'; skip.style.marginLeft = '6px'; skip.textContent = 'Non'; skip.addEventListener('click', function () { card.remove(); }); card.appendChild(skip);
-          mailOut.appendChild(card);
-        });
+      function gmailText(data) {
+        try { var b = String(data || '').replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; var bin = atob(b); var arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); return new TextDecoder('utf-8').decode(arr); } catch (e) { return ''; }
       }
       S.readGmailInvoices = async function (accessToken) {
         var h = { Authorization: 'Bearer ' + accessToken };
-        var q = encodeURIComponent('(facture OR invoice OR reçu OR receipt OR paiement OR payment OR abonnement)');
+        var q = encodeURIComponent('(facture OR invoice OR reçu OR receipt OR paiement OR payment OR abonnement OR subscription OR renouvellement OR commande OR order)');
         var listRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=20&q=' + q, { headers: h });
         var list = await listRes.json(); if (!listRes.ok) throw new Error((list.error && list.error.message) || 'Accès Gmail refusé.');
+        var ids = (list.messages || []).slice(0, 20);
+        var details = await Promise.all(ids.map(async function (msg) {
+          try { var mr = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/' + msg.id + '?format=full', { headers: h }); if (!mr.ok) return null; return await mr.json(); } catch (e) { return null; }
+        }));
         var out = [];
-        for (var i = 0; i < (list.messages || []).slice(0, 12).length; i++) {
-          var msg = list.messages[i]; var mr = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/' + msg.id + '?format=full', { headers: h }); if (!mr.ok) continue; var md = await mr.json();
-          var headers = (md.payload && md.payload.headers) || []; var getH = function (name) { var f = headers.filter(function (x) { return String(x.name).toLowerCase() === name.toLowerCase(); })[0]; return f ? f.value : ''; };
-          var body = '';
-          function walk(part) { if (!part) return; if (part.mimeType === 'text/plain' && part.body && part.body.data) { try { var b64 = part.body.data.replace(/-/g, '+').replace(/_/g, '/'); while (b64.length % 4) b64 += '='; var bin = atob(b64); var arr = new Uint8Array(bin.length); for (var bi = 0; bi < bin.length; bi++) arr[bi] = bin.charCodeAt(bi); body += '\n' + new TextDecoder().decode(arr); } catch (e) {} } (part.parts || []).forEach(walk); }
-          walk(md.payload);
-          var text = 'De: ' + getH('From') + '\nObjet: ' + getH('Subject') + '\nDate: ' + getH('Date') + '\n\n' + (body || md.snippet || '');
-          var cands = S.parseInvoiceEmail(text); cands.forEach(function (c) { c.note = 'Facture Gmail — à vérifier avant validation'; out.push(c); });
-        }
-        var seen = {}; return out.filter(function (c) { var k = c.store + '|' + c.amount + '|' + c.date; if (seen[k]) return false; seen[k] = true; return true; }).slice(0, 15);
+        details.forEach(function (md) {
+          if (!md) return;
+          var headers = (md.payload && md.payload.headers) || [];
+          var getH = function (name) { var f = headers.filter(function (x) { return String(x.name).toLowerCase() === name.toLowerCase(); })[0]; return f ? f.value : ''; };
+          var plains = [], htmls = [];
+          function walk(part, depth) {
+            if (!part || depth > 6) return;
+            if (part.filename) return;
+            if (part.mimeType === 'text/plain' && part.body && part.body.data) plains.push(gmailText(part.body.data));
+            else if (part.mimeType === 'text/html' && part.body && part.body.data) htmls.push(gmailText(part.body.data));
+            (part.parts || []).forEach(function (p) { walk(p, depth + 1); });
+          }
+          walk(md.payload, 0);
+          var body = plains.length ? plains.join('\n') : (htmls.length ? S.emailToText('Content-Type: text/html; charset=utf-8\n\n' + htmls.join('\n')) : (md.snippet || ''));
+          var text = 'De: ' + getH('From') + '\nObjet: ' + getH('Subject') + '\nDate: ' + getH('Date') + '\n\n' + body;
+          var cands = S.parseInvoiceEmail(text);
+          cands.forEach(function (c) { c.note = 'Facture Gmail — préremplie ; tu peux vérifier dans Achats.'; out.push(c); });
+        });
+        var seen = {};
+        return out.filter(function (c) { var k = S.norm(c.store) + '|' + c.amount + '|' + c.date; if (seen[k]) return false; seen[k] = 1; return true; }).slice(0, 20);
       };
       if (gmailBtn) gmailBtn.addEventListener('click', async function () {
         if (!S.googleConfigured || !S.googleConfigured()) { S.toast('Connexion Google non configurée.', 'error'); return; }
@@ -5400,7 +5719,7 @@
           });
           if (gmStatus) gmStatus.textContent = 'Lecture des e-mails autorisée, analyse des factures…';
           var cands = await S.readGmailInvoices(token);
-          if (gmStatus) gmStatus.textContent = 'Gmail lu avec ton autorisation. Réponds Oui ou Non pour chaque facture.';
+          if (gmStatus) gmStatus.textContent = 'Gmail lu avec ton autorisation. Factures préremplies : vérifie puis ajoute en un clic.';
           renderInvoiceCandidates(cands);
         } catch (err) { if (gmStatus) gmStatus.textContent = 'Lecture Gmail impossible : ' + (err && err.message ? err.message : 'autorisation ou API Gmail non activée.'); }
         gmailBtn.disabled = false;
@@ -5433,6 +5752,63 @@
   var syncTimer = null;
   var syncInFlight = null;
   var applyingRemote = false;
+  var syncRetryTimer = null, syncRetryCount = 0, syncQueued = false, syncQueuedOpts = null;
+  var SYNC_STATUS_KEY = 'savely:syncStatus:v1';
+  function syncErr(code, message) { var e = new Error(message); e.code = code; return e; }
+  function isNetErr(err) { return !!(err && (err.code === 'network' || err.code === 'timeout' || err.code === 'offline' || err.name === 'AbortError' || /Failed to fetch|NetworkError|network|r[eé]seau|fetch/i.test(String(err.message || '')))); }
+  function accountMail() { return (S.serverSession && S.serverSession.account && S.serverSession.account.email) || (S.serverSession && S.serverSession.email) || 'ton compte'; }
+  async function syncFetch(url, opts, timeoutMs) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw syncErr('offline', 'Hors ligne — les modifications seront envoyées dès le retour du réseau.');
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs || 15000) : null;
+    try {
+      var o = Object.assign({}, opts || {}); if (ctrl) o.signal = ctrl.signal;
+      return await fetch(url, o);
+    } catch (e) {
+      if (e && (e.name === 'AbortError' || (ctrl && ctrl.signal && ctrl.signal.aborted))) throw syncErr('timeout', 'Le serveur met trop de temps à répondre.');
+      throw syncErr('network', 'Connexion au serveur impossible.');
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  S.syncStatus = null;
+  try { S.syncStatus = JSON.parse(localStorage.getItem(SYNC_STATUS_KEY) || 'null'); } catch (e) {}
+  if (!S.syncStatus || S.syncStatus.state === 'syncing') S.syncStatus = { state: 'idle', message: '', at: 0 };
+  function setSyncState(state, message) {
+    S.syncStatus = { state: state, message: message || '', at: Date.now() };
+    try { localStorage.setItem(SYNC_STATUS_KEY, JSON.stringify(S.syncStatus)); } catch (e) {}
+    renderSyncUI();
+  }
+  function renderSyncUI() {
+    var el = document.getElementById('syncStatus'), cs = document.getElementById('centerSyncStatus');
+    var mail = accountMail(); var st = S.syncStatus || { state: 'idle' };
+    var text = '', ctext = '';
+    if (!S.serverSession || !S.serverSession.token) {
+      text = 'Connecte-toi avec Google pour activer la synchronisation automatique.';
+      ctext = 'Connexion Google requise pour synchroniser.';
+    } else if (st.state === 'syncing') {
+      text = 'Synchronisation en cours…'; ctext = 'Synchronisation en cours…';
+    } else if (st.state === 'offline') {
+      text = 'Hors ligne — tes modifications sont enregistrées sur cet appareil et seront envoyées dès le retour du réseau.';
+      ctext = 'Hors ligne — modifications enregistrées localement.';
+    } else if (st.state === 'retrying') {
+      text = 'Synchronisation momentanément indisponible — nouvelle tentative automatique en cours…';
+      ctext = 'Synchronisation en attente — nouvelle tentative automatique.';
+    } else if (st.state === 'auth') {
+      text = 'Session expirée — reconnecte-toi pour retrouver la synchronisation.';
+      ctext = 'Session expirée — reconnexion nécessaire.';
+    } else if (st.state === 'error') {
+      text = (st.message ? st.message + ' ' : '') + 'Tes données restent enregistrées sur cet appareil.';
+      ctext = 'Synchronisation impossible — données conservées localement.';
+    } else if (st.state === 'synced') {
+      text = 'Synchronisation automatique activée pour ' + mail + ' — toutes tes données sont enregistrées et retrouvées sur tes appareils.';
+      ctext = 'Tout est synchronisé automatiquement pour ' + mail + '.';
+    } else {
+      text = 'Synchronisation prête pour ' + mail + ' — vérification en cours…';
+      ctext = 'Synchronisation prête — vérification en cours.';
+    }
+    if (el) el.textContent = text;
+    if (cs) cs.textContent = ctext;
+  }
+  S.updateSyncUI = renderSyncUI;
 
   S.serverSyncEnabled = function () { return !!(S.serverSession && S.serverSession.token); };
   S.setServerSyncEnabled = function () {};
@@ -5538,28 +5914,30 @@
     });
   };
   function legacySubscriptions() {
-    return fetch(S.VERIFY_ENDPOINT + '/sync/subscriptions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'load' }) })
+    return syncFetch(S.VERIFY_ENDPOINT + '/sync/subscriptions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'load' }) }, 8000)
       .then(function (res) { return res.json().catch(function () { return null; }).then(function (data) { return (res.ok && data && data.ok && Array.isArray(data.subscriptions)) ? data.subscriptions : []; }); })
       .catch(function () { return []; });
   }
   S.pullStateFromServer = async function () {
     if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi avec Google pour synchroniser tes données.');
-    var res = await fetch(S.VERIFY_ENDPOINT + '/sync/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'load' }) });
+    var res = await syncFetch(S.VERIFY_ENDPOINT + '/sync/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'load' }) }, 15000);
     var data = null; try { data = await res.json(); } catch (e) {}
-    if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'Récupération impossible.');
+    if (res.status === 401 || res.status === 403) throw syncErr('auth', 'Session expirée — reconnecte-toi pour synchroniser.');
+    if (!res.ok || !data || !data.ok) throw syncErr(res.status >= 500 ? 'server' : 'sync', (data && data.message) || 'Récupération impossible.');
     return { state: data.state || null, updatedAt: Number(data.updatedAt) || 0 };
   };
   S.pushStateToServer = async function (opts) {
     opts = opts || {};
     if (!S.serverSession || !S.serverSession.token) throw new Error('Connecte-toi d’abord avec Google pour activer la synchronisation.');
-    var res = await fetch(S.VERIFY_ENDPOINT + '/sync/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'save', state: statePayload(opts.state || S.state), baseUpdatedAt: Number(opts.baseUpdatedAt) || 0 }) });
+    var res = await syncFetch(S.VERIFY_ENDPOINT + '/sync/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + S.serverSession.token }, body: JSON.stringify({ action: 'save', state: statePayload(opts.state || S.state), baseUpdatedAt: Number(opts.baseUpdatedAt) || 0 }) }, 15000);
     var data = null; try { data = await res.json(); } catch (e) {}
     if (res.status === 409 || (data && data.error === 'conflict')) {
       var err = new Error((data && data.message) || 'Les données ont changé sur un autre appareil.');
       err.code = 'conflict'; err.remote = data && data.state ? data.state : null; err.updatedAt = Number(data && data.updatedAt) || 0;
       throw err;
     }
-    if (!res.ok || !data || !data.ok) throw new Error((data && data.message) || 'Synchronisation impossible.');
+    if (res.status === 401 || res.status === 403) throw syncErr('auth', 'Session expirée — reconnecte-toi pour synchroniser.');
+    if (!res.ok || !data || !data.ok) throw syncErr(res.status >= 500 ? 'server' : 'sync', (data && data.message) || 'Synchronisation impossible.');
     return data;
   };
   S.pushSubscriptionsToServer = async function (silent) {
@@ -5583,13 +5961,26 @@
   }
   function setSyncedState(stamp) {
     S.lastSyncAt = Number(stamp) || Date.now();
-    try {
-      var mail = (S.serverSession && S.serverSession.account && S.serverSession.account.email) || 'ton compte';
-      var el = document.getElementById('syncStatus');
-      if (el && S.serverSession) el.textContent = 'Synchronisation automatique activée pour ' + mail + ' — toutes tes données sont enregistrées et retrouvées sur tes appareils.';
-      var cs = document.getElementById('centerSyncStatus');
-      if (cs && S.serverSession) cs.textContent = 'Tout est synchronisé automatiquement pour ' + mail + '.';
-    } catch (e) {}
+    setSyncState('synced', '');
+  }
+  function scheduleRetry() {
+    if (!S.serverSession || !S.serverSession.token) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (syncRetryTimer) return;
+    syncRetryCount = Math.min(syncRetryCount + 1, 5);
+    var delay = Math.min(60000, 2000 * Math.pow(2, syncRetryCount - 1));
+    syncRetryTimer = setTimeout(function () {
+      syncRetryTimer = null;
+      if (S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.syncNow({ silent: true }).catch(function () {});
+    }, delay);
+  }
+  function onSyncFailure(err) {
+    var offline = (typeof navigator !== 'undefined' && navigator.onLine === false) || (err && err.code === 'offline');
+    if (err && err.code === 'auth') { setSyncState('auth', err.message || ''); return; }
+    if (offline) { setSyncState('offline', ''); return; }
+    if (isNetErr(err) || err && err.code === 'timeout') { setSyncState('retrying', ''); }
+    else setSyncState('error', err && err.message ? err.message : 'Synchronisation impossible.');
+    scheduleRetry();
   }
   async function pushWithRetry(state, baseUpdatedAt, meta) {
     var cur = state, base = Number(baseUpdatedAt) || 0;
@@ -5674,10 +6065,28 @@
     meta.localUpdatedAt = localStamp; meta.serverUpdatedAt = savedBoth.updatedAt; meta.baseState = statePayload(merged); saveMeta(meta); setSyncedState(savedBoth.updatedAt);
     return { ok: true, direction: 'both', updatedAt: savedBoth.updatedAt };
   }
-  S.syncNow = async function (opts) {
+  S.syncNow = function (opts) {
     opts = opts || {};
-    if (syncInFlight) return syncInFlight;
-    syncInFlight = runSync(opts).then(function (r) { syncInFlight = null; return r; }).catch(function (err) { syncInFlight = null; throw err; });
+    if (!S.serverSession || !S.serverSession.token) return Promise.resolve({ ok: false, reason: 'no_session' });
+    if (syncInFlight) {
+      syncQueued = true; syncQueuedOpts = opts;
+      return syncInFlight.then(function () {
+        if (syncQueued) { syncQueued = false; var qo = syncQueuedOpts || {}; syncQueuedOpts = null; return S.syncNow(qo); }
+        return { ok: false, reason: 'noop' };
+      }, function (err) { syncQueued = false; syncQueuedOpts = null; throw err; });
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSyncState('offline', '');
+      return Promise.reject(syncErr('offline', 'Hors ligne — les modifications seront envoyées dès le retour du réseau.'));
+    }
+    setSyncState('syncing', '');
+    syncInFlight = runSync(opts).then(function (r) {
+      syncInFlight = null; syncRetryCount = 0;
+      if (syncRetryTimer) { clearTimeout(syncRetryTimer); syncRetryTimer = null; }
+      if (r && r.ok) setSyncedState(r.updatedAt || Date.now());
+      else if (!r || r.reason === 'no_session') renderSyncUI();
+      return r;
+    }).catch(function (err) { syncInFlight = null; onSyncFailure(err); throw err; });
     return syncInFlight;
   };
   S.scheduleSync = function (delay) {
@@ -5694,40 +6103,119 @@
   };
   if (!S._fullSyncBootHooked) {
     S._fullSyncBootHooked = true;
-    setTimeout(function () { if (S.serverSession && S.state) S.scheduleSync(350); }, 1000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden && S.serverSession && S.state) S.scheduleSync(120); });
-    window.addEventListener('online', function () { if (S.serverSession && S.state) S.scheduleSync(100); });
-    window.addEventListener('focus', function () { if (S.serverSession && S.state) S.scheduleSync(250); });
-    setInterval(function () { if (!document.hidden && S.serverSession && S.state) S.syncNow({ silent: true }).catch(function () {}); }, 15000);
+    setTimeout(function () { if (S.serverSession && S.state) { renderSyncUI(); S.scheduleSync(350); } else renderSyncUI(); }, 1000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.scheduleSync(120); });
+    window.addEventListener('online', function () {
+      if (!S.serverSession || !S.state) return;
+      syncRetryCount = 0; if (syncRetryTimer) { clearTimeout(syncRetryTimer); syncRetryTimer = null; }
+      setSyncState('syncing', '');
+      S.syncNow({ silent: true }).catch(function () {});
+    });
+    window.addEventListener('offline', function () { if (S.serverSession) setSyncState('offline', ''); });
+    window.addEventListener('focus', function () { if (S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.scheduleSync(250); });
+    setInterval(function () { if (!document.hidden && S.serverSession && S.state && (typeof navigator === 'undefined' || navigator.onLine !== false)) S.syncNow({ silent: true }).catch(function () {}); }, 15000);
   }
 
+  S.guessPurchaseCategory = function (store, text) {
+    var t = S.norm([store || '', text || ''].join(' '));
+    if (/\b(netflix|disney|prime\s*video|amazon\s*prime|canal|apple\s*(tv|music|one)|spotify|deezer|youtube|google\s*one|icloud|dropbox|onedrive|microsoft|adobe|nordvpn|linkedin\s*premium|strava|basic[\s-]*fit|chatgpt|openai|claude\s*(pro|max)|anthropic|github|canva|notion|audible|kindle|crunchyroll|twitch|molotov|mycanal|playstation|xbox|nintendo|duolingo|babbel|fitness\s*park|keep\s*cool|sosh|l.figaro|mediapart|le\s*monde)\b/.test(t)) return 'Loisirs';
+    if (/\b(pharmacie|doctolib|mutuelle|h[oô]pital|clinique|sant[eé]|optique|dentiste|laboratoire)\b/.test(t)) return 'Santé';
+    if (/\b(sephora|nocibe|parfum|marionnaud|beaut[eé]|coiffeur|yves rocher)\b/.test(t)) return 'Beauté';
+    if (/\b(sncf|train|blablacar|essence|totalenergies|p[eé]age|ratp|m[eé]tro|taxi|air\s*france|easyjet|ryanair|transavia)\b/.test(t) || /\buber\b(?!\s*one)/.test(t)) return 'Transport';
+    if (/\b(carrefour|leclerc|auchan|lidl|intermarch[eé]|monoprix|franprix|supermarche|supermarche|boulangerie|picard|deliveroo|uber\s*eats|restaurant|starbucks|mcdonald|burger|pizza|sushi)\b/.test(t)) return 'Alimentation';
+    if (/\b(fnac|darty|apple\s*store|boulanger|electromenager|électroménager|ordinateur|smartphone|casque|écran|ecran)\b/.test(t)) return 'Électronique';
+    if (/\b(zara|h&m|uniqlo|decathlon|zalando|v[eê]tement|chaussure|nike|adidas|celio|kiabi)\b/.test(t)) return 'Vêtements';
+    if (/\b(ikea|conforama|maison|leroy\s*merlin|castorama|bricolage|amazon)\b/.test(t)) return 'Maison';
+    return 'Autre';
+  };
+  function invoiceAmount(text) {
+    var clean = String(text || '').replace(/[\u00a0\u202f\u2009]/g, ' ');
+    var out = [], re = /(?:€|EUR|\$|USD|£|GBP)\s*([0-9]{1,4}(?:[ .][0-9]{3})*(?:[.,][0-9]{1,2})?)|([0-9]{1,4}(?:[ .][0-9]{3})*(?:[.,][0-9]{1,2})?)\s*(?:€|EUR|\$|USD|£|GBP)/gi, m;
+    function add(raw, pos, len) {
+      var v = parseFloat(String(raw).replace(/ /g, '').replace(',', '.')); if (!isFinite(v) || v <= 0 || v > 100000) return;
+      var before = clean.slice(Math.max(0, pos - 95), pos), after = clean.slice(pos + len, pos + len + 38);
+      var lineBefore = before.split('\n').pop(), lineAfter = after.split('\n')[0];
+      var cleanBefore = lineBefore.replace(/subtotal|sous[- ]total/ig, ' ');
+      var score = 0;
+      if (/(total\s*(ttc|due|paid|payable|factur[eé]|pay[eé]|d[uû])?|montant\s*(total|ttc|pay[eé]|d[uû])?|amount\s*(paid|due|charged)?|grand\s*total|invoice\s*total|net\s*payable|balance\s*due)/i.test(cleanBefore)) score += 6;
+      else if (/(total|montant|amount|pay[eé]|factur[eé]|pr[eé]lev[eé]|charg[eé]|payment|charged|d[uû])/i.test(cleanBefore)) score += 3;
+      if (/(tva|tax|hors\s*taxe|hors-taxe|\bht\b|sous[- ]total|subtotal|remise|discount|[eé]conomie|saving|unit[eé]|prix\s*unitaire|frais\s*de\s*dossier)/i.test(lineBefore + ' ' + lineAfter)) score -= 5;
+      if (/\b(tva|ttc|total|montant|amount|pay[eé]|facture|invoice)\b/i.test(after)) score += 1;
+      out.push({ value: v, score: score, pos: pos });
+    }
+    while ((m = re.exec(clean))) add(m[1] || m[2], m.index, m[0].length);
+    var re2 = /(?:total(?:\s*ttc)?|montant(?:\s*total)?|amount|pay[eé]|factur[eé]|pr[eé]lev[eé])\D{0,22}([0-9]{1,4}(?:[ .][0-9]{3})*[.,][0-9]{2})/gi;
+    while ((m = re2.exec(clean))) add(m[1], m.index + m[0].indexOf(m[1]), m[1].length);
+    if (!out.length) return null;
+    out.sort(function (a, b) { return b.score - a.score || b.value - a.value; });
+    return Math.round(out[0].value * 100) / 100;
+  }
   S.parseInvoiceEmail = function (text) {
-    var raw = String(text || '').replace(/\r/g, '').trim(); if (!raw) return [];
-    var blocks = raw.split(/\n\s*\n+/).filter(function (b) { return b.trim(); });
-    if (blocks.length === 1) blocks = [raw];
+    var decoded = S.emailToText(text); if (!decoded) return [];
+    var sources = decoded.split(/(?=^(?:De|From)\s*:)/im).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (!sources.length) sources = [decoded];
     var out = [];
-    blocks.forEach(function (block) {
-      var low = block.toLowerCase();
-      if (!/(facture|invoice|re[çc]u|paiement|payment|abonnement|subscription|renouvellement)/i.test(low)) return;
-      var amounts = block.match(/(?:total|montant|amount|ttc|pay[ée]|factur[ée])\D{0,18}(\d{1,5}[.,]\d{2})\s*(?:€|eur)?/i) || block.match(/(\d{1,5}[.,]\d{2})\s*(?:€|eur)/i);
-      if (!amounts) return;
-      var amount = S.normAmount(amounts[1].replace(',', '.'));
-      if (amount == null || !(amount > 0)) return;
-      var dm = block.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/);
-      var date = dm && Number(dm[1]) <= 31 && Number(dm[2]) <= 12 ? dm[3] + '-' + String(Number(dm[2])).padStart(2, '0') + '-' + String(Number(dm[1])).padStart(2, '0') : null;
-      if (!date) { var di = block.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/); if (di) date = di[0]; }
-      var sender = block.match(/^(?:De|From)\s*:\s*(.+)$/im);
-      var subject = block.match(/^(?:Objet|Subject)\s*:\s*(.+)$/im);
-      var first = block.split('\n')[0].trim().replace(/\s+/g, ' ').slice(0, 70);
-      var store = sender ? sender[1].replace(/<[^>]*>/g, '').trim().slice(0, 70) : first;
-      var name = subject ? subject[1].trim().slice(0, 80) : ('Facture ' + store).slice(0, 80);
-      out.push({ name: name || 'Facture e-mail', store: store || 'E-mail', amount: amount, date: date || S.todayISO(), note: 'Facture détectée depuis un e-mail — à vérifier avant validation' });
+    sources.forEach(function (src) {
+      var dateHeader = '';
+      var hm = src.match(/^Date\s*:\s*(.+)$/im); if (hm) { var hd = hm[1].trim(); var hdi = hd.match(/^\d{4}-\d{2}-\d{2}$/); if (hdi && S.parseISO(hdi[0])) dateHeader = hdi[0]; else { var hds = S.emailPossibleDates(hd); if (hds.length) dateHeader = hds[0].iso; } }
+      var bodyStart = src.indexOf('\n\n'); var bodyOnly = bodyStart > 0 ? src.slice(bodyStart + 2) : src;
+      var blocks = bodyOnly.split(/\n\s*\n+/).map(function (b) { return b.trim(); }).filter(Boolean);
+      var invoiceBlocks = blocks.filter(function (b) { return /(facture|invoice|re[çc]u|receipt|paiement|payment|abonnement|subscription|renouvellement|commande|order)/i.test(b) && invoiceAmount(b) != null; });
+      var chunks = invoiceBlocks.length > 1 ? invoiceBlocks : [src];
+      chunks.forEach(function (chunk) {
+        var full = chunk === src ? src : chunk;
+        var hasOwnHeaders = /^(?:De|From)\s*:/im.test(full);
+        var context = hasOwnHeaders ? full : src;
+        var low = (chunk + ' ' + context).toLowerCase();
+        if (!/(facture|invoice|re[çc]u|receipt|paiement|payment|abonnement|subscription|renouvellement|commande|order)/i.test(low)) return;
+        var amount = invoiceAmount(chunk); if (amount == null) amount = invoiceAmount(context); if (amount == null) return;
+        var senderM = context.match(/^(?:De|From)\s*:\s*(.+)$/im);
+        var subjectM = context.match(/^(?:Objet|Subject)\s*:\s*(.+)$/im);
+        var senderRaw = senderM ? senderM[1].trim() : '';
+        var display = senderRaw.replace(/<[^>]*>/g, '').trim().replace(/^["']|["']$/g, '').replace(/\s+/g, ' ');
+        var emailM = senderRaw.match(/<([^>]+)>/) || senderRaw.match(/([^\s<>]+@[^\s<>]+)/);
+        var email = emailM ? emailM[1] : '';
+        var domain = email && email.indexOf('@') > 0 ? email.split('@')[1].toLowerCase() : '';
+        var genericSender = !display || /^(no.?reply|noreply|notifications?|support|billing|facturation|service|contact|hello|team|[eé]quipe|info|commande|orders?|mail|newsletter|account|compte)$/i.test(display);
+        var hay = [display, email, subjectM ? subjectM[1] : '', chunk].join(' ');
+        var hit = null;
+        for (var ci = 0; ci < S.SERVICE_CATALOG.length; ci++) { var cat = S.SERVICE_CATALOG[ci]; var target = [display, email, subjectM ? subjectM[1] : ''].join(' '); if (cat.re.test(target)) { hit = cat; break; } }
+        if (!hit) { var lowHay = S.norm(hay); for (var cj = 0; cj < S.SERVICE_CATALOG.length; cj++) { if (S.norm(S.SERVICE_CATALOG[cj].name).split(/\s+/)[0].length > 3 && lowHay.indexOf(S.norm(S.SERVICE_CATALOG[cj].name)) >= 0) { hit = S.SERVICE_CATALOG[cj]; break; } } }
+        var store = hit ? hit.name : (genericSender ? '' : display);
+        if (!store && domain) { var root = domain.replace(/^www\./, '').split('.'); var namePart = root.length >= 2 ? root[root.length - 2] : root[0]; store = namePart ? namePart.charAt(0).toUpperCase() + namePart.slice(1) : domain; }
+        if (!store) store = 'E-mail';
+        var subjectRaw = subjectM ? subjectM[1].trim().replace(/\s+/g, ' ') : '';
+        var subject = subjectRaw.replace(/^(re|fw|fwd)\s*:\s*/i, '').replace(/^(votre|your|ton|ta)\s+/i, '').replace(/^(facture|invoice|re[çc]u|receipt|confirmation de commande|order confirmation|paiement|payment)\s+(de\s+|d['’]|du\s+|pour\s+|from\s+|for\s+)?/i, '').trim();
+        var name = subjectRaw ? (hit && subject && S.norm(subject).indexOf(S.norm(hit.name)) < 0 ? hit.name + ' — ' + subject : subjectRaw) : (hit ? hit.name + ' — Facture' : 'Facture ' + store);
+        if (name.length < 3 || /^(facture|invoice|re[çc]u|receipt)$/i.test(name)) name = (hit ? hit.name : store) + ' — Facture';
+        name = name.slice(0, 80);
+        var bodyForDate = chunk;
+        var dates = S.emailPossibleDates(bodyForDate);
+        var chosenDate = '';
+        for (var di = 0; di < dates.length; di++) {
+          var around = bodyForDate.slice(Math.max(0, dates[di].index - 70), Math.min(bodyForDate.length, dates[di].end + 50));
+          if (/(prochain|prochaine|renouvel|next\s+(payment|renewal)|sera\s+pr[eé]lev|will\s+be\s+charged)/i.test(around)) continue;
+          if (dates[di].iso <= S.todayISO()) { if (/(date\s+(de\s+)?facture|invoice\s+date|date\s+d.achat|date\s+de\s+commande|date\s+de\s+paiement|pay[eé]\s+le|paid\s+on|le\s+\d)/i.test(around)) { chosenDate = dates[di].iso; break; } if (!chosenDate) chosenDate = dates[di].iso; }
+        }
+        if (!chosenDate) chosenDate = dateHeader || S.todayISO();
+        var isSub = /\b(abonnement|subscription|renouvellement|renews|renewal|mensualit[eé]|monthly\s+plan|par\s+mois|chaque\s+mois|par\s+an|chaque\s+ann[eé]e)\b/i.test(chunk + ' ' + (subjectRaw || ''));
+        var category = S.guessPurchaseCategory(store, [subjectRaw, chunk].join(' '));
+        var note = 'Facture par e-mail — préremplie' + (isSub ? ' · abonnement probable' : '') + ' ; tu peux vérifier dans Achats.';
+        out.push({ name: name || (store + ' — Facture'), store: store, amount: amount, date: chosenDate, category: category, isSubscription: isSub, note: note });
+      });
     });
-    return out.slice(0, 8);
+    var seen = {}, uniq = [];
+    out.forEach(function (c) { var k = S.norm(c.store) + '|' + c.amount + '|' + c.date; if (!seen[k]) { seen[k] = 1; uniq.push(c); } });
+    return uniq.slice(0, 12);
+  };
+  S.invoiceCandidateDuplicate = function (candidate) {
+    if (!candidate) return false;
+    return (S.state.purchases || []).some(function (p) { return S.norm(p.name) === S.norm(candidate.name) && Math.abs((Number(p.amount) || 0) - (Number(candidate.amount) || 0)) < 0.01 && p.date === candidate.date; });
   };
   S.addInvoiceCandidate = function (candidate) {
     if (!candidate || !candidate.name) return false;
-    S.state.purchases.unshift({ id: S.uid('pur'), name: String(candidate.name).slice(0, 80), store: String(candidate.store || '').slice(0, 70), amount: Math.max(0, Number(candidate.amount) || 0), date: S.parseISO(candidate.date) ? candidate.date : S.todayISO(), category: 'Autre', note: String(candidate.note || 'Facture e-mail — à vérifier').slice(0, 200), createdAt: Date.now(), updatedAt: Date.now() });
+    if (S.invoiceCandidateDuplicate(candidate)) return false;
+    S.state.purchases.unshift({ id: S.uid('pur'), name: String(candidate.name).slice(0, 80), store: String(candidate.store || '').slice(0, 70), amount: Math.max(0, Math.round((Number(candidate.amount) || 0) * 100) / 100), date: S.parseISO(candidate.date) ? candidate.date : S.todayISO(), category: candidate.category || S.guessPurchaseCategory(candidate.store, candidate.note), note: String(candidate.note || 'Facture par e-mail').slice(0, 200), createdAt: Date.now(), updatedAt: Date.now() });
     S.save(); return true;
   };
   var originalServerGoogleSync = S.serverGoogleSync;
@@ -6067,8 +6555,7 @@
           status.textContent = 'Connexion Google requise pour synchroniser.';
           btn.addEventListener('click', function () { window.location.href = 'aide-ia.html'; });
         } else {
-          var mail = (S.serverSession.account && S.serverSession.account.email) || S.serverSession.email || 'ton compte';
-          status.textContent = 'Synchronisation automatique activée pour ' + mail + '.';
+          if (typeof S.updateSyncUI === 'function') S.updateSyncUI(); else status.textContent = 'Synchronisation automatique activée pour ' + ((S.serverSession.account && S.serverSession.account.email) || S.serverSession.email || 'ton compte') + '.';
           btn.addEventListener('click', function () { window.SAVELY_SYNC_NOW(); });
         }
       }
@@ -6248,7 +6735,7 @@
 /* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
 (function (S) {
   'use strict';
-  S.APP_VERSION = '4.7.0';
+  S.APP_VERSION = '4.8.0';
   var pushPromise = null;
   var keyPromise = null;
   var lastRegisterTry = 0;
@@ -6400,7 +6887,7 @@
 })(window.SAVELY = window.SAVELY || {});
 
 
-/* SAVELY 4.7.0 — panneau d’administration professionnel */
+/* SAVELY 4.8.0 — panneau d’administration professionnel */
 (function (S) {
   'use strict';
   var state = { users: [], stats: {}, audit: [], server: null, query: '', filter: 'all', loaded: false, loading: false, error: '', actionError: '', latencyMs: 0, updatedAt: 0 };
