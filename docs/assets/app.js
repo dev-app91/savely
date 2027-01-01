@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.9.0';
+  S.APP_VERSION = '4.0.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -2262,6 +2262,7 @@
       if (item.id === 'documents' && st.documents.length) count = '<span class="count" data-badge="docs">' + st.documents.length + '</span>';
       return '<a class="side-link' + (item.id === page ? ' active' : '') + '" href="' + item.href + '">' + S.icon(item.icon, 19) + '<span>' + item.label + '</span>' + count + '</a>';
     }).join('');
+    if (S.serverSession && S.serverSession.account && S.serverSession.account.role === 'admin') sideLinks += '<a class="side-link" href="aide-ia.html#adminSection" style="margin-top:10px;border:1px solid rgba(52,211,153,.38);color:#34D399">' + S.icon('shield', 19) + '<span>Admin</span></a>';
 
     var mobileTabs = ['dashboard', 'subscriptions', 'purchases', 'documents'].map(function (id) {
       var item = S.NAV.filter(function (n) { return n.id === id; })[0];
@@ -5477,11 +5478,15 @@
       '<label class="savely-pref"><span>Grand texte (plus lisible)</span><input type="checkbox" id="prefLarge"' + (prefs.largeText ? ' checked' : '') + '></label>' +
       '<label class="savely-pref"><span>Réduire les animations</span><input type="checkbox" id="prefMotion"' + (prefs.reduceMotion ? ' checked' : '') + '></label>' +
       '<label class="savely-pref"><span>Masquer le bouton IA flottant</span><input type="checkbox" id="prefHideFab"' + (prefs.hideFab ? ' checked' : '') + '></label>' +
-      '<button type="button" id="savelyReplayGuide" class="btn btn-soft btn-sm" style="margin-top:12px">Revoir le guide de démarrage</button>';
+      '<label class="savely-pref"><span>Verrouillage auto après 20 min d’inactivité</span><input type="checkbox" id="prefAutoLock"' + (prefs.autoLock !== false ? ' checked' : '') + '></label>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" id="savelyLockNow" class="btn btn-ghost btn-sm">Verrouiller maintenant</button>' +
+      '<button type="button" id="savelyReplayGuide" class="btn btn-soft btn-sm">Revoir le guide de démarrage</button></div>';
     document.body.appendChild(p);
     p.querySelector('#savelyHelpClose').addEventListener('click', function () { p.classList.remove('open'); });
     function bind(id, key) { var el = p.querySelector(id); if (!el) return; el.addEventListener('change', function () { var pr = loadPrefs(); pr[key] = el.checked; savePrefs(pr); applyPrefs(); S.toast(el.checked ? 'Option activée.' : 'Option désactivée.'); }); }
     bind('#prefLarge', 'largeText'); bind('#prefMotion', 'reduceMotion'); bind('#prefHideFab', 'hideFab');
+    var al = p.querySelector('#prefAutoLock'); if (al) al.addEventListener('change', function () { var pr = loadPrefs(); pr.autoLock = al.checked; savePrefs(pr); S.toast(al.checked ? 'Verrouillage automatique activé.' : 'Verrouillage automatique désactivé.'); });
+    var lk = p.querySelector('#savelyLockNow'); if (lk) lk.addEventListener('click', function () { p.classList.remove('open'); if (S.accountsLogout) S.accountsLogout(); });
     p.querySelector('#savelyReplayGuide').addEventListener('click', function () { p.classList.remove('open'); var pr = loadPrefs(); pr.guideDone = false; savePrefs(pr); showWelcome(true); });
   }
   function showWelcome(force) {
@@ -5511,4 +5516,51 @@
   S.renderCurrent = function () { var r = orig.apply(S, arguments); try { setTimeout(S.enhanceGuideUI, 0); } catch (e) {} return r; };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(S.enhanceGuideUI, 100); }); else setTimeout(S.enhanceGuideUI, 100);
   window.addEventListener('online', applyPrefs);
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.9.1 — bouton Admin visible pour le rôle admin */
+(function (S) {
+  'use strict';
+  function injectStyle() { if (document.getElementById('savely-admin-style')) return; var st = document.createElement('style'); st.id = 'savely-admin-style'; st.textContent = '.savely-admin-btn{position:fixed;left:16px;bottom:132px;z-index:9500;display:none;align-items:center;gap:7px;border:1px solid rgba(52,211,153,.55);background:linear-gradient(135deg,rgba(16,185,129,.22),rgba(5,25,19,.95));color:#34D399;border-radius:999px;padding:10px 15px;font-weight:900;font-size:13px;text-decoration:none;box-shadow:0 10px 28px rgba(0,0,0,.35)}.savely-admin-btn.show{display:inline-flex}'; document.head.appendChild(st); }
+  S.enhanceAdminButton = function () {
+    injectStyle();
+    var isAdmin = !!(S.serverSession && S.serverSession.account && S.serverSession.account.role === 'admin');
+    var btn = document.getElementById('savelyAdminBtn');
+    if (isAdmin && !document.getElementById('authScreen')) {
+      if (!btn) { btn = document.createElement('a'); btn.id = 'savelyAdminBtn'; btn.className = 'savely-admin-btn'; btn.href = 'aide-ia.html#adminSection'; btn.innerHTML = '🛡 Admin'; document.body.appendChild(btn); }
+      btn.classList.add('show');
+    } else if (btn) btn.classList.remove('show');
+    if (location.pathname.endsWith('aide-ia.html') && location.hash === '#adminSection') setTimeout(function () { var el = document.getElementById('adminSection'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 250);
+  };
+  var origRender = S.renderCurrent;
+  S.renderCurrent = function () { var r = origRender.apply(S, arguments); try { setTimeout(S.enhanceAdminButton, 50); } catch (e) {} return r; };
+  var origServer = S.serverGoogleSync;
+  if (typeof origServer === 'function') S.serverGoogleSync = async function () { var r = await origServer.apply(S, arguments); try { S.renderShell(); S.enhanceAdminButton(); } catch (e) {} return r; };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(S.enhanceAdminButton, 200); }); else setTimeout(S.enhanceAdminButton, 200);
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 4.0 — sécurité : verrouillage automatique et protection d’affichage */
+(function (S) {
+  'use strict';
+  try { if (window.top !== window.self) { document.documentElement.style.display = 'none'; try { window.top.location = window.self.location; } catch (e) {} } } catch (e) {}
+  try { if (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') location.replace('https://' + location.host + location.pathname + location.search + location.hash); } catch (e) {}
+  var IDLE_MS = 20 * 60 * 1000;
+  var timer = null;
+  function autoLockEnabled() { try { var p = JSON.parse(localStorage.getItem('savely:prefs:v1') || '{}'); return p.autoLock !== false; } catch (e) { return true; } }
+  function resetIdle() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (document.getElementById('authScreen')) return;
+    if (typeof S.accountsCurrent !== 'function' || !S.accountsCurrent()) return;
+    if (!autoLockEnabled()) return;
+    timer = setTimeout(function () {
+      if (document.getElementById('authScreen')) return;
+      if (typeof S.accountsCurrent !== 'function' || !S.accountsCurrent()) return;
+      try { if (S.accountsLogout) S.accountsLogout(); } catch (e) {}
+    }, IDLE_MS);
+  }
+  ['click', 'keydown', 'pointerdown', 'touchstart', 'scroll'].forEach(function (ev) { document.addEventListener(ev, resetIdle, { passive: true, capture: true }); });
+  var origRender = S.renderCurrent;
+  S.renderCurrent = function () { var r = origRender.apply(S, arguments); try { setTimeout(resetIdle, 0); } catch (e) {} return r; };
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) resetIdle(); });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(resetIdle, 200); }); else setTimeout(resetIdle, 200);
 })(window.SAVELY = window.SAVELY || {});
