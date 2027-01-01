@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.2.0';
+  S.APP_VERSION = '3.3.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -348,6 +348,7 @@
       promos: [],
       notifications: [],
       notificationKeys: [],
+      trash: [],
       createdAt: Date.now()
     };
   };
@@ -359,7 +360,7 @@
     out.version = 2;
     out.profile = Object.assign(base.profile, raw.profile || {});
     out.settings = Object.assign(base.settings, raw.settings || {});
-    ['subscriptions', 'purchases', 'documents', 'warranties', 'returns', 'promos', 'notifications', 'notificationKeys'].forEach(function (k) {
+    ['subscriptions', 'purchases', 'documents', 'warranties', 'returns', 'promos', 'notifications', 'notificationKeys', 'trash'].forEach(function (k) {
       if (!Array.isArray(out[k])) out[k] = [];
     });
     out.subscriptions.forEach(function (s) {
@@ -1800,7 +1801,7 @@
         try { frame.contentWindow.postMessage({ type: 'savely-heic', id: id, file: file }, '*'); }
         catch (e) { finish(new Error('La conversion HEIC a échoué. Exporte la photo en JPG depuis Photos puis réessaie.')); }
       }, { once: true });
-      frame.src = new URL('./assets/heic-converter.html?v=3.2.0', document.baseURI).href;
+      frame.src = new URL('./assets/heic-converter.html?v=3.3.0', document.baseURI).href;
       document.body.appendChild(frame);
     });
   };
@@ -1875,11 +1876,11 @@
     if (pdfLibPromise) return pdfLibPromise;
     pdfLibPromise = new Promise(function (resolve, reject) {
       var s = document.createElement('script');
-      s.src = new URL('./assets/vendor/pdf.min.js?v=3.2.0', document.baseURI).href;
+      s.src = new URL('./assets/vendor/pdf.min.js?v=3.3.0', document.baseURI).href;
       s.async = true;
       s.onload = function () {
         if (window.pdfjsLib) {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.2.0', document.baseURI).href;
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./assets/vendor/pdf.worker.min.js?v=3.3.0', document.baseURI).href;
           resolve(window.pdfjsLib);
         } else { pdfLibPromise = null; reject(new Error('Lecteur PDF indisponible.')); }
       };
@@ -1941,8 +1942,8 @@
   S.docViewerURL = function (doc, url) {
     var name = S.esc((doc && doc.name) || 'Document');
     var isPdf = doc && doc.mime === 'application/pdf';
-    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.2.0', document.baseURI).href;
-    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.2.0', document.baseURI).href;
+    var pdfScript = new URL('./assets/vendor/pdf.min.js?v=3.3.0', document.baseURI).href;
+    var pdfWorker = new URL('./assets/vendor/pdf.worker.min.js?v=3.3.0', document.baseURI).href;
     var body;
     if (isPdf) {
       var jsUrl = JSON.stringify(url);
@@ -1997,10 +1998,11 @@
   };
 
   S.deleteDocument = async function (id) {
-    try { await S.deleteBlob(id); } catch (e) {}
-    S.revokeDocURL(id);
-    S.state.documents = S.state.documents.filter(function (d) { return d.id !== id; });
-    S.save();
+    /* Corbeille 30 jours : le fichier reste sur l’appareil jusqu’à expiration ou vidage manuel. */
+    if (!Array.isArray(S.state.trash)) S.state.trash = [];
+    var d = S.state.documents.filter(function (x) { return x.id === id; })[0];
+    if (d) { S.state.trash.unshift(Object.assign({}, d, { deletedAt: Date.now() })); S.state.documents = S.state.documents.filter(function (x) { return x.id !== id; }); S.save(); }
+    else { try { await S.deleteBlob(id); } catch (e) {} S.revokeDocURL(id); }
   };
 
   S.DOC_CATEGORIES = { ticket: 'Ticket de caisse', facture: 'Facture', autre: 'Autre document' };
@@ -2036,98 +2038,145 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
   };
 
-  S.exportBackup = async function () {
-    var missing = 0;
-    var docs = [];
-    for (var i = 0; i < S.state.documents.length; i++) {
-      var meta = S.state.documents[i];
-      var entry = Object.assign({}, meta);
-      try {
-        var blob = await S.getBlob(meta.id);
-        if (blob && blob.size) entry.data = await S.readFileAsDataURL(blob);
-        else { entry.missingFile = true; missing += 1; }
-      } catch (e) { entry.missingFile = true; missing += 1; }
-      docs.push(entry);
+  /* ---------- SAVELY 3.3 — sauvegardes ZIP, chiffrement, progression et stockage ---------- */
+  var zipCrcTable = null;
+  function zipCrc32(u8) {
+    if (!zipCrcTable) {
+      zipCrcTable = new Uint32Array(256);
+      for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); zipCrcTable[n] = c >>> 0; }
     }
-    var payload = {
-      app: 'SAVELY',
-      format: 2,
-      version: S.APP_VERSION,
-      exportedAt: new Date().toISOString(),
-      state: S.state,
-      documents: docs
-    };
-    var blobOut = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-    S.triggerDownload(blobOut, 'savely-sauvegarde-' + S.todayISO() + '.json');
-    if (typeof S.backupMarkDone === 'function') S.backupMarkDone(docs.length);
-    return { count: docs.length, omitted: missing };
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < u8.length; i++) crc = zipCrcTable[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function dosDateTime(d) { d = d || new Date(); var y = Math.max(1980, d.getFullYear()); return { time: ((d.getHours() & 31) << 11) | ((d.getMinutes() & 63) << 5) | ((Math.floor(d.getSeconds() / 2)) & 31), date: (((y - 1980) & 127) << 9) | (((d.getMonth() + 1) & 15) << 5) | (d.getDate() & 31) }; }
+  function zipHeader(size) { var b = new Uint8Array(size); return { b: b, v: new DataView(b.buffer) }; }
+  S.zipStore = async function (entries, onProgress) {
+    var enc = new TextEncoder(); var dt = dosDateTime(new Date()); var chunks = []; var central = []; var offset = 0;
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i]; var data;
+      if (e.blob) data = new Uint8Array(await e.blob.arrayBuffer());
+      else if (e.data instanceof Uint8Array) data = e.data;
+      else data = enc.encode(String(e.data == null ? '' : e.data));
+      var name = enc.encode(e.name); var crc = zipCrc32(data);
+      var lh = zipHeader(30); lh.v.setUint32(0, 0x04034b50, true); lh.v.setUint16(4, 20, true); lh.v.setUint16(6, 0x0800, true); lh.v.setUint16(8, 0, true); lh.v.setUint16(10, dt.time, true); lh.v.setUint16(12, dt.date, true); lh.v.setUint32(14, crc, true); lh.v.setUint32(18, data.length, true); lh.v.setUint32(22, data.length, true); lh.v.setUint16(26, name.length, true); lh.v.setUint16(28, 0, true);
+      chunks.push(lh.b, name, data);
+      var ch = zipHeader(46); ch.v.setUint32(0, 0x02014b50, true); ch.v.setUint16(4, 20, true); ch.v.setUint16(6, 20, true); ch.v.setUint16(8, 0x0800, true); ch.v.setUint16(10, 0, true); ch.v.setUint16(12, dt.time, true); ch.v.setUint16(14, dt.date, true); ch.v.setUint32(16, crc, true); ch.v.setUint32(20, data.length, true); ch.v.setUint32(24, data.length, true); ch.v.setUint16(28, name.length, true); ch.v.setUint16(30, 0, true); ch.v.setUint16(32, 0, true); ch.v.setUint16(34, 0, true); ch.v.setUint16(36, 0, true); ch.v.setUint32(38, 0, true); ch.v.setUint32(42, offset, true);
+      central.push(ch.b, name);
+      offset += 30 + name.length + data.length;
+      if (typeof onProgress === 'function') onProgress(i + 1, entries.length);
+    }
+    var cdSize = central.reduce(function (a, x) { return a + x.length; }, 0);
+    var eocd = zipHeader(22); eocd.v.setUint32(0, 0x06054b50, true); eocd.v.setUint16(8, entries.length, true); eocd.v.setUint16(10, entries.length, true); eocd.v.setUint32(12, cdSize, true); eocd.v.setUint32(16, offset, true);
+    return new Blob(chunks.concat(central, [eocd.b]), { type: 'application/zip' });
   };
-
-  /*
-   * Restauration sûre : on valide tout, on écrit les nouveaux fichiers sous de nouveaux identifiants,
-   * puis on remplace uniquement l’état du compte connecté. Les fichiers des autres comptes ne sont jamais touchés.
-   */
-  S.importBackup = async function (file) {
+  S.unzipStore = async function (buffer) {
+    var u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer); var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    var eocd = -1; for (var i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) { if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
+    if (eocd < 0) throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.');
+    var count = dv.getUint16(eocd + 10, true); var cdOff = dv.getUint32(eocd + 16, true); var pos = cdOff; var out = {}; var dec = new TextDecoder();
+    for (var n = 0; n < count; n++) {
+      if (dv.getUint32(pos, true) !== 0x02014b50) throw new Error('Archive SAVELY endommagée.');
+      var method = dv.getUint16(pos + 10, true); var compSize = dv.getUint32(pos + 20, true); var nameLen = dv.getUint16(pos + 28, true); var extraLen = dv.getUint16(pos + 30, true); var commentLen = dv.getUint16(pos + 32, true); var localOff = dv.getUint32(pos + 42, true);
+      var name = dec.decode(u8.subarray(pos + 46, pos + 46 + nameLen));
+      if (dv.getUint32(localOff, true) !== 0x04034b50) throw new Error('Archive SAVELY endommagée.');
+      var lName = dv.getUint16(localOff + 26, true); var lExtra = dv.getUint16(localOff + 28, true); var dataStart = localOff + 30 + lName + lExtra; var comp = u8.subarray(dataStart, dataStart + compSize);
+      if (method === 0) out[name] = { data: comp, blob: new Blob([comp], { type: 'application/octet-stream' }) };
+      else if (method === 8 && typeof DecompressionStream === 'function') {
+        var raw = await new Response(new Blob([comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+        var arr = new Uint8Array(raw); out[name] = { data: arr, blob: new Blob([arr], { type: 'application/octet-stream' }) };
+      } else throw new Error('Format de compression non pris en charge dans cette archive.');
+      pos += 46 + nameLen + extraLen + commentLen;
+    }
+    return out;
+  };
+  var BACKUP_ENC_MAGIC = 'SAVELYENC1';
+  S.isEncryptedBackupFile = async function (file) {
+    try { var head = new Uint8Array(await file.slice(0, 10).arrayBuffer()); return new TextDecoder().decode(head) === BACKUP_ENC_MAGIC; } catch (e) { return false; }
+  };
+  function deriveBackupKey(password, salt) {
+    if (!(window.crypto && window.crypto.subtle)) return Promise.reject(new Error('Le chiffrement est indisponible dans ce navigateur.'));
+    var enc = new TextEncoder(); return window.crypto.subtle.importKey('raw', enc.encode(String(password)), 'PBKDF2', false, ['deriveKey']).then(function (base) { return window.crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: 250000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); });
+  }
+  S.encryptBackupBlob = async function (blob, password) {
+    if (!password) return blob;
+    var salt = window.crypto.getRandomValues(new Uint8Array(16)); var iv = window.crypto.getRandomValues(new Uint8Array(12)); var key = await deriveBackupKey(password, salt); var ct = await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, await blob.arrayBuffer());
+    var magic = new TextEncoder().encode(BACKUP_ENC_MAGIC); return new Blob([magic, salt, iv, new Uint8Array(ct)], { type: 'application/octet-stream' });
+  };
+  S.decryptBackupBlob = async function (file, password) {
+    if (!password) { var err = new Error('Cette sauvegarde est chiffrée. Saisis son mot de passe pour continuer.'); err.code = 'ENCRYPTED_BACKUP'; throw err; }
+    var all = new Uint8Array(await file.arrayBuffer()); if (new TextDecoder().decode(all.subarray(0, 10)) !== BACKUP_ENC_MAGIC || all.length < 10 + 16 + 12 + 16) throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.');
+    try { var key = await deriveBackupKey(password, all.slice(10, 26)); var pt = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(26, 38) }, key, all.slice(38)); return new Blob([pt]); }
+    catch (e) { throw new Error('Mot de passe incorrect ou sauvegarde chiffrée endommagée.'); }
+  };
+  S.setBackupProgress = function (done, total, label) {
+    S._backupProgress = { done: done, total: total, label: label || '' };
+    try { var el = document.getElementById('backupProgress'); if (el) { el.hidden = false; var pct = total ? Math.round((done / total) * 100) : 0; el.innerHTML = '<div class="small">' + S.esc(label || 'Sauvegarde') + ' · ' + pct + ' %</div><div class="storage-bar" style="margin-top:6px"><i style="width:' + pct + '%"></i></div>'; } } catch (e) {}
+  };
+  S.exportBackup = async function (opts) {
+    opts = opts || {}; var missing = 0; var docs = []; var zipEntries = []; var stateClone = JSON.parse(JSON.stringify(S.state)); stateClone.documents = [];
+    S.setBackupProgress(0, S.state.documents.length + 1, 'Préparation de la sauvegarde');
+    for (var i = 0; i < S.state.documents.length; i++) {
+      var meta = S.state.documents[i]; var entry = Object.assign({}, meta);
+      try { var blob = await S.getBlob(meta.id); if (blob && blob.size) { var path = 'documents/' + String(meta.id || ('doc' + i)).replace(/[^a-zA-Z0-9._-]/g, '_') + '-' + i; entry.file = path; entry.mime = blob.type || meta.mime || 'application/octet-stream'; entry.size = blob.size; zipEntries.push({ name: path, blob: blob }); } else { entry.missingFile = true; missing += 1; } } catch (e) { entry.missingFile = true; missing += 1; }
+      docs.push(entry); S.setBackupProgress(i + 1, S.state.documents.length + 1, 'Lecture des documents');
+    }
+    var payload = { app: 'SAVELY', format: 3, version: S.APP_VERSION, exportedAt: new Date().toISOString(), state: stateClone, documents: docs };
+    zipEntries.unshift({ name: 'savely.json', data: JSON.stringify(payload) });
+    var zip = await S.zipStore(zipEntries, function (done, total) { S.setBackupProgress(done + 1, total + 1, opts.password ? 'Chiffrement de la sauvegarde' : 'Écriture de l’archive'); });
+    var out = zip; var name = 'savely-sauvegarde-' + S.todayISO() + '.zip';
+    if (opts.password) { if (String(opts.password).length < 8) throw new Error('Choisis un mot de passe de sauvegarde d’au moins 8 caractères.'); out = await S.encryptBackupBlob(zip, opts.password); name = 'savely-sauvegarde-' + S.todayISO() + '.savely'; }
+    S.triggerDownload(out, name);
+    if (typeof S.backupMarkDone === 'function') S.backupMarkDone(docs.length);
+    S.setBackupProgress(1, 1, 'Sauvegarde terminée');
+    return { count: docs.length, omitted: missing, encrypted: !!opts.password, format: 'zip' };
+  };
+  S.importBackup = async function (file, opts) {
     if (!file) throw new Error('Aucun fichier sélectionné.');
-    var text;
-    try { text = await file.text(); } catch (e) { throw new Error('Impossible de lire ce fichier.'); }
-    var payload;
-    try { payload = JSON.parse(text); } catch (e2) { throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.'); }
+    opts = opts || {}; var source = file; var entries = null;
+    if (await S.isEncryptedBackupFile(file)) source = await S.decryptBackupBlob(file, opts.password);
+    var first = new Uint8Array(await source.slice(0, 4).arrayBuffer());
+    var isZip = first.length >= 4 && first[0] === 0x50 && first[1] === 0x4B && first[2] === 3 && first[3] === 4;
+    var payload = null; var zipFiles = {};
+    if (isZip) {
+      try { entries = await S.unzipStore(await source.arrayBuffer()); } catch (ez) { throw new Error(ez && ez.message ? ez.message : 'Ce fichier n’est pas une sauvegarde SAVELY valide.'); }
+      if (!entries['savely.json']) throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.');
+      try { payload = JSON.parse(new TextDecoder().decode(entries['savely.json'].data)); } catch (e0) { throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.'); }
+      Object.keys(entries).forEach(function (n) { if (n !== 'savely.json') zipFiles[n] = entries[n].blob; });
+    } else {
+      var text; try { text = await source.text(); } catch (e) { throw new Error('Impossible de lire ce fichier.'); }
+      try { payload = JSON.parse(text); } catch (e2) { throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.'); }
+    }
     if (!payload || payload.app !== 'SAVELY' || !payload.state || typeof payload.state !== 'object') throw new Error('Ce fichier n’est pas une sauvegarde SAVELY valide.');
-    if (payload.format && Number(payload.format) > 2) throw new Error('Cette sauvegarde vient d’une version plus récente de SAVELY.');
-    var incoming = S.normalizeState(payload.state);
-    var docsPayload = Array.isArray(payload.documents) ? payload.documents : [];
-    var staged = [];
-    var missing = 0;
-    /* 1) Validation complète, sans aucune écriture. */
+    if (payload.format && Number(payload.format) > 3) throw new Error('Cette sauvegarde vient d’une version plus récente de SAVELY.');
+    var incoming = S.normalizeState(payload.state); var docsPayload = Array.isArray(payload.documents) ? payload.documents : []; var staged = []; var missing = 0;
+    S.setBackupProgress(0, docsPayload.length + 1, 'Vérification de la sauvegarde');
     for (var i = 0; i < docsPayload.length; i++) {
-      var d = docsPayload[i];
-      if (!d || typeof d !== 'object' || !d.id) continue;
-      var meta = Object.assign({}, d);
-      delete meta.data; delete meta.omitted; delete meta.missingFile;
-      meta.id = S.uid('doc');
-      var blob = null;
-      if (typeof d.data === 'string' && d.data) {
+      var d = docsPayload[i]; if (!d || typeof d !== 'object' || !d.id) continue;
+      var meta = Object.assign({}, d); delete meta.data; delete meta.file; delete meta.omitted; delete meta.missingFile; meta.id = S.uid('doc'); var blob = null;
+      if (typeof d.file === 'string' && zipFiles[d.file]) { blob = zipFiles[d.file]; if (d.mime) blob = new Blob([blob], { type: d.mime }); }
+      else if (typeof d.data === 'string' && d.data) {
         if (!/^data:[^;,]+;base64,/.test(d.data)) throw new Error('Sauvegarde invalide : un fichier joint est illisible. Aucune donnée n’a été modifiée.');
         try { blob = S.dataURLToBlob(d.data); } catch (e3) { throw new Error('Sauvegarde invalide : un fichier joint est endommagé. Aucune donnée n’a été modifiée.'); }
-        if (!blob || !blob.size) throw new Error('Sauvegarde invalide : un fichier joint est vide. Aucune donnée n’a été modifiée.');
-        if (blob.size > S.MAX_FILE_BYTES) throw new Error('Sauvegarde refusée : un fichier dépasse la limite de 20 Mo. Aucune donnée n’a été modifiée.');
-        meta.mime = blob.type || meta.mime || 'application/octet-stream';
-        meta.size = blob.size;
-      } else { meta.missingFile = true; missing += 1; }
-      staged.push({ meta: meta, blob: blob });
-    }
-    /* 2) Écriture des nouveaux fichiers, sous de nouveaux identifiants : rien n’est supprimé pour l’instant. */
-    var written = [];
-    try {
-      for (var j = 0; j < staged.length; j++) {
-        if (!staged[j].blob) continue;
-        await S.putBlob(staged[j].meta.id, staged[j].blob);
-        written.push(staged[j].meta.id);
       }
-    } catch (e4) {
-      for (var k = 0; k < written.length; k++) { try { await S.deleteBlob(written[k]); } catch (e5) {} }
-      throw new Error('Import interrompu pendant l’écriture des fichiers. Aucune donnée n’a été modifiée.');
+      if (blob) { if (!blob.size) throw new Error('Sauvegarde invalide : un fichier joint est vide. Aucune donnée n’a été modifiée.'); if (blob.size > S.MAX_FILE_BYTES) throw new Error('Sauvegarde refusée : un fichier dépasse la limite de 20 Mo. Aucune donnée n’a été modifiée.'); meta.mime = blob.type || meta.mime || 'application/octet-stream'; meta.size = blob.size; }
+      else { meta.missingFile = true; missing += 1; }
+      staged.push({ meta: meta, blob: blob }); S.setBackupProgress(i + 1, docsPayload.length + 1, 'Vérification des documents');
     }
-    /* 3) Bascule de l’état du compte connecté, avec retour arrière si l’enregistrement échoue. */
-    var prevState = S.state;
-    var prevIds = (prevState && Array.isArray(prevState.documents) ? prevState.documents : []).map(function (x) { return x && x.id; }).filter(Boolean);
+    var written = [];
+    try { for (var j = 0; j < staged.length; j++) { if (!staged[j].blob) continue; await S.putBlob(staged[j].meta.id, staged[j].blob); written.push(staged[j].meta.id); S.setBackupProgress(j + 1, staged.length + 1, 'Restauration des documents'); } }
+    catch (e4) { for (var k = 0; k < written.length; k++) { try { await S.deleteBlob(written[k]); } catch (e5) {} } throw new Error('Import interrompu pendant l’écriture des fichiers. Aucune donnée n’a été modifiée.'); }
+    var prevState = S.state; var prevIds = (prevState && Array.isArray(prevState.documents) ? prevState.documents : []).map(function (x) { return x && x.id; }).filter(Boolean);
     incoming.documents = staged.map(function (x) { return x.meta; });
     S.state = incoming;
-    if (!S.save()) {
-      S.state = prevState;
-      for (var m = 0; m < written.length; m++) { try { await S.deleteBlob(written[m]); } catch (e6) {} }
-      throw new Error('Import impossible : le stockage du navigateur est plein. Tes données actuelles sont intactes.');
-    }
-    /* 4) Succès : on efface les anciens fichiers de CE compte, et seulement eux. */
-    S.revokeAllDocURLs();
-    var keep = {};
-    written.forEach(function (id) { keep[id] = true; });
-    for (var n = 0; n < prevIds.length; n++) {
-      if (!keep[prevIds[n]]) { try { await S.deleteBlob(prevIds[n]); } catch (e7) {} }
-    }
+    if (!S.save()) { S.state = prevState; for (var m = 0; m < written.length; m++) { try { await S.deleteBlob(written[m]); } catch (e6) {} } throw new Error('Import impossible : le stockage du navigateur est plein. Tes données actuelles sont intactes.'); }
+    S.revokeAllDocURLs(); var keep = {}; written.forEach(function (id) { keep[id] = true; }); for (var n = 0; n < prevIds.length; n++) { if (!keep[prevIds[n]]) { try { await S.deleteBlob(prevIds[n]); } catch (e7) {} } }
+    S.setBackupProgress(1, 1, 'Restauration terminée');
     return { subs: incoming.subscriptions.length, purchases: incoming.purchases.length, documents: staged.length, missing: missing };
   };
+  S.storageEstimate = async function () { try { if (navigator.storage && navigator.storage.estimate) return await navigator.storage.estimate(); } catch (e) {} return null; };
+  S.requestPersistentStorage = async function () { try { if (navigator.storage && navigator.storage.persist) return await navigator.storage.persist(); } catch (e) {} return false; };
+  S.isPersistentStorage = async function () { try { if (navigator.storage && navigator.storage.persisted) return await navigator.storage.persisted(); } catch (e) { return false; } return false; };
 
   /* ---------- Rappel de sauvegarde ---------- */
   S.BACKUP_REMINDER_DAYS = 14;
@@ -2524,6 +2573,7 @@
         }).join('') + '</div>';
       }
 
+      html += S.spendingChartHTML();
       html += '<p class="footer-note">SAVELY enregistre Tes données uniquement sur cet appareil. Rien n’est envoyé à un serveur.</p>';
       return html;
     },
@@ -3302,7 +3352,7 @@
       var bytes = docs.reduce(function (a, d) { return a + (Number(d.size) || 0); }, 0);
       var count = function (c) { return docs.filter(function (d) { return d.category === c; }).length; };
 
-      var html = '<div class="page-head"><div><div class="eyebrow">Mes preuves</div><h1 class="page-title">Tickets & factures</h1><p class="page-sub">' + (docs.length ? docs.length + ' ' + S.plural(docs.length, 'document', 'documents') + ' · ' + S.fmtBytes(bytes) + ' stockés sur cet appareil.' : 'Importe tes tickets, factures et PDF. Tout reste sur ton appareil, disponible même hors ligne.') + '</p></div><div class="page-actions"><button type="button" class="btn btn-primary" data-action="new-doc">' + S.icon('plus', 17) + ' Ajouter un document</button></div></div>';
+      var html = '<div class="page-head"><div><div class="eyebrow">Mes preuves</div><h1 class="page-title">Tickets & factures</h1><p class="page-sub">' + (docs.length ? docs.length + ' ' + S.plural(docs.length, 'document', 'documents') + ' · ' + S.fmtBytes(bytes) + ' stockés sur cet appareil.' : 'Importe tes tickets, factures et PDF. Tout reste sur ton appareil, disponible même hors ligne.') + '</p></div><div class="page-actions"><button type="button" class="btn btn-primary" data-action="open-trash">' + S.icon('trash', 17) + ' Corbeille' + (st.trash && st.trash.length ? ' (' + st.trash.length + ')' : '') + '</button><button type="button" class="btn btn-primary" data-action="new-doc">' + S.icon('plus', 17) + ' Ajouter un document</button></div></div>';
 
       if (docs.length) {
         html += '<div class="pill-row"><div class="sum-pill"><span>Documents</span><strong>' + docs.length + '</strong></div><div class="sum-pill"><span>Tickets</span><strong>' + count('ticket') + '</strong></div><div class="sum-pill"><span>Factures</span><strong>' + count('facture') + '</strong></div><div class="sum-pill"><span>Stockage</span><strong>' + S.fmtBytes(bytes) + '</strong></div></div>';
@@ -3376,7 +3426,7 @@
         '<div class="field"><label for="dfNote">Note commune <span class="opt">facultatif</span></label><input class="input" id="dfNote" type="text" maxlength="200" placeholder="Ex. cours de yoga, garantie TV…"></div>' +
         '<div class="form-note">' + S.icon('lock', 16) + '<span>Les fichiers restent sur cet appareil, sans être envoyés ni chiffrés. Tu pourras renommer et modifier les informations de chaque document après l’import.</span></div>' +
       '</div></form>';
-    var footer = '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="submit" form="uploadForm" id="uploadSubmit" class="btn btn-primary">' + S.icon('upload', 16) + ' Enregistrer</button>';
+    var footer = '<button type="button" class="btn btn-ghost" data-sheet-close>Annuler</button><button type="button" class="btn btn-soft" id="ocrUploadBtn">' + S.icon('file-text', 16) + ' Lire un ticket</button><button type="submit" form="uploadForm" id="uploadSubmit" class="btn btn-primary">' + S.icon('upload', 16) + ' Enregistrer</button>';
     S.openSheet({
       title: 'Ajouter un document',
       subtitle: 'Tickets, factures, PDF ou photos utiles.',
@@ -3389,6 +3439,23 @@
         var btn = wrap.querySelector('#uploadSubmit');
         var errEl = wrap.querySelector('[data-err="files"]');
         input.addEventListener('change', function () { errEl.classList.remove('show'); });
+        var ocrBtn = wrap.querySelector('#ocrUploadBtn');
+        if (ocrBtn) ocrBtn.addEventListener('click', async function () {
+          var f = input.files && input.files[0];
+          if (!f) { errEl.textContent = 'Choisis une image ou un PDF de ticket à lire.'; errEl.classList.add('show'); return; }
+          var old = ocrBtn.innerHTML; ocrBtn.disabled = true; ocrBtn.innerHTML = '<span class="spinner"></span> Lecture…';
+          try {
+            var res = await S.ocrTicket(f);
+            var msg = 'Informations détectées (à vérifier avant d’enregistrer) :\n' + (res.store ? 'Commerçant : ' + res.store + '\n' : '') + (res.date ? 'Date : ' + res.date + '\n' : '') + (res.amount != null ? 'Montant : ' + String(res.amount).replace('.', ',') + ' €' : 'Montant non détecté');
+            if (window.confirm(msg)) {
+              if (res.date) wrap.querySelector('#dfDate').value = res.date;
+              if (res.amount != null && res.amount >= 0) wrap.querySelector('#dfAmount').value = String(res.amount);
+              if (res.store) wrap.querySelector('#dfNote').value = res.store.slice(0, 200);
+              var cat = wrap.querySelector('#dfCategory'); if (cat) cat.value = 'ticket';
+            }
+          } catch (err) { S.toast(err && err.message ? err.message : 'Lecture impossible.', 'error'); }
+          ocrBtn.disabled = false; ocrBtn.innerHTML = old;
+        });
         form.addEventListener('submit', async function (e) {
           e.preventDefault();
           var files = Array.prototype.slice.call(input.files || []);
@@ -4276,8 +4343,9 @@
         '<div class="small muted" style="margin-bottom:6px">Espace utilisé sur cet appareil</div><div class="storage-bar"><i id="storageBar" style="width:1%"></i></div><div id="storageText" class="small" style="margin-bottom:12px">' + S.fmtBytes(S.storageBytes() + docsBytes) + ' · ' + S.state.documents.length + ' ' + S.plural(S.state.documents.length, 'document', 'documents') + '</div>' +
         '<div class="kv"><span>Abonnements</span><span>' + st.subscriptions.length + '</span></div><div class="kv"><span>Achats</span><span>' + st.purchases.length + '</span></div><div class="kv"><span>Documents</span><span>' + st.documents.length + ' · ' + S.fmtBytes(docsBytes) + '</span></div><div class="kv"><span>Garanties / retours</span><span>' + st.warranties.length + ' / ' + st.returns.length + '</span></div><div class="kv"><span>Offres</span><span>' + st.promos.length + '</span></div>' +
         '<div class="divider"></div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" data-action="export-backup">' + S.icon('download', 15) + ' Exporter la sauvegarde</button><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Importer<input id="importInput" type="file" accept=".json,application/json" hidden></label><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-subs">' + S.icon('download', 15) + ' Abonnements CSV</button><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-purchases">' + S.icon('download', 15) + ' Achats CSV</button></div>' +
-        '<p class="tiny muted" style="margin-top:9px;line-height:1.55">La sauvegarde est un fichier JSON que tu gardes où tu veux. Elle inclut tous tes documents (fichiers jusqu’à 20 Mo compris) et n’est pas chiffrée : conserve-la dans un endroit sûr.</p>' +
+        '<div class="field" style="margin-top:12px"><label for="backupPassword">Mot de passe de sauvegarde <span class="opt">facultatif</span></label><input class="input" id="backupPassword" type="password" autocomplete="new-password" minlength="8" placeholder="8 caractères minimum"><span class="field-error" data-err="backupPwd">8 caractères minimum.</span><div class="form-note" style="margin-top:6px">' + S.icon('alert-triangle', 16) + '<span>Si tu chiffres la sauvegarde, ce mot de passe n’est stocké nulle part : sans lui, la sauvegarde est définitivement irrécupérable.</span></div></div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn btn-ghost btn-sm" data-action="export-backup">' + S.icon('download', 15) + ' Exporter la sauvegarde</button><label class="btn btn-ghost btn-sm" style="cursor:pointer">' + S.icon('upload', 15) + ' Importer<input id="importInput" type="file" accept=".zip,.json,.savely,application/zip,application/json,application/octet-stream" hidden></label><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-subs">' + S.icon('download', 15) + ' Abonnements CSV</button><button type="button" class="btn btn-ghost btn-sm" data-action="export-expenses-csv">' + S.icon('download', 15) + ' Dépenses CSV</button><button type="button" class="btn btn-ghost btn-sm" data-action="export-csv-purchases">' + S.icon('download', 15) + ' Achats CSV</button></div><div id="backupProgress" class="backup-progress" hidden></div>' +
+        '<p class="tiny muted" style="margin-top:9px;line-height:1.55">La sauvegarde est une archive ZIP lue document par document. Sans mot de passe, elle n’est pas chiffrée : conserve-la dans un endroit sûr. Les anciennes sauvegardes JSON restent importables. Tu peux aussi demander un stockage persistant : <button type="button" class="link-btn" data-action="request-persist">demander le stockage persistant</button>.</p>' +
         '<div class="backup-status">' + S.icon('download', 15) + '<span>' + (binfo.lastAt ? 'Dernière sauvegarde : ' + S.fmtDate(S.toISO(new Date(binfo.lastAt)), 'long') : 'Aucune sauvegarde exportée pour ce compte.') + ' · rappel après 14 jours sans export.</span></div>' +
         '<p class="tiny muted" style="margin-top:8px;line-height:1.55"><a class="privacy-link" href="confidentialite.html">Confidentialité & données : ce qui reste sur cet appareil, ce qui passe par Cloudflare, EmailJS ou Google</a></p>' +
         '<div class="divider"></div>' +
@@ -4360,10 +4428,12 @@
       if (importInput) importInput.addEventListener('change', async function () {
         var file = importInput.files && importInput.files[0];
         if (!file) return;
+        var pwd = '';
+        if (typeof S.isEncryptedBackupFile === 'function' && await S.isEncryptedBackupFile(file)) { pwd = window.prompt('Mot de passe de cette sauvegarde chiffrée :'); if (pwd === null) { importInput.value = ''; return; } }
         var ok = await S.confirm({ title: 'Importer cette sauvegarde ?', text: 'Les données du compte connecté sur cet appareil seront remplacées par le contenu du fichier « ' + S.esc(file.name) + ' ». Les autres comptes et leurs fichiers ne seront pas modifiés. En cas d’échec, tes données actuelles restent intactes.', confirmLabel: 'Importer et remplacer', danger: true });
         if (!ok) { importInput.value = ''; return; }
         try {
-          var res = await S.importBackup(file);
+          var res = await S.importBackup(file, pwd ? { password: pwd } : {});
           S.generateNotifications();
           S.renderShell();
           S.renderCurrent();
@@ -4401,10 +4471,19 @@
   };
 
   S.actions['export-backup'] = async function () {
+    var pwdEl = document.getElementById('backupPassword'); var pwd = pwdEl ? pwdEl.value : ''; var errEl = document.querySelector('[data-err="backupPwd"]');
+    if (pwd && pwd.length < 8) { if (pwdEl) pwdEl.classList.add('invalid'); if (errEl) errEl.classList.add('show'); return; }
+    if (pwdEl) pwdEl.classList.remove('invalid'); if (errEl) errEl.classList.remove('show');
     try {
-      var res = await S.exportBackup();
-      S.toast('Sauvegarde exportée' + (res.count ? ' · ' + res.count + ' ' + S.plural(res.count, 'document', 'documents') + (res.omitted ? ' · ' + res.omitted + ' fichier' + (res.omitted > 1 ? 's' : '') + ' introuvable' + (res.omitted > 1 ? 's' : '') : '') : '') + '.');
+      var res = await S.exportBackup(pwd ? { password: pwd } : {});
+      if (pwdEl) pwdEl.value = '';
+      S.toast('Sauvegarde ' + (res.encrypted ? 'chiffrée ' : '') + 'exportée' + (res.count ? ' · ' + res.count + ' ' + S.plural(res.count, 'document', 'documents') + (res.omitted ? ' · ' + res.omitted + ' fichier' + (res.omitted > 1 ? 's' : '') + ' introuvable' + (res.omitted > 1 ? 's' : '') : '') : '') + '.');
     } catch (e) { S.toast('Export impossible : ' + (e && e.message ? e.message : 'erreur inconnue'), 'error'); }
+  };
+
+  S.actions['request-persist'] = async function () {
+    var ok = await S.requestPersistentStorage();
+    S.toast(ok ? 'Stockage persistant accordé : le navigateur ne devrait plus effacer tes données automatiquement.' : 'Le navigateur n’a pas accordé le stockage persistant. Installe SAVELY ou utilise-le régulièrement pour augmenter tes chances.', ok ? '' : 'error');
   };
 
   S.actions['reset-all'] = async function () {
@@ -4782,6 +4861,118 @@
     }
     document.body.appendChild(layer);
     setTimeout(function () { if (layer.parentNode) layer.parentNode.removeChild(layer); }, 1750);
+  };
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.3 — corbeille, dépenses, graphique, lecture de tickets et actions multiples */
+(function (S) {
+  'use strict';
+  var TRASH_DAYS = 30;
+  S.purgeTrash = async function () {
+    if (!Array.isArray(S.state.trash)) S.state.trash = [];
+    var cutoff = Date.now() - TRASH_DAYS * 86400000; var keep = []; var removed = 0;
+    for (var i = 0; i < S.state.trash.length; i++) {
+      var d = S.state.trash[i];
+      if (Number(d.deletedAt) && Number(d.deletedAt) < cutoff) { try { await S.deleteBlob(d.id); } catch (e) {} try { S.revokeDocURL(d.id); } catch (e2) {} removed += 1; }
+      else keep.push(d);
+    }
+    if (removed) { S.state.trash = keep; S.save(); }
+    return removed;
+  };
+  S.restoreTrashDoc = function (id) {
+    if (!Array.isArray(S.state.trash)) return false;
+    var d = S.state.trash.filter(function (x) { return x.id === id; })[0]; if (!d) return false;
+    var meta = Object.assign({}, d); delete meta.deletedAt;
+    S.state.trash = S.state.trash.filter(function (x) { return x.id !== id; });
+    if (!S.state.documents.some(function (x) { return x.id === id; })) S.state.documents.unshift(meta);
+    S.save(); return true;
+  };
+  S.emptyTrash = async function () {
+    var list = Array.isArray(S.state.trash) ? S.state.trash.slice() : [];
+    for (var i = 0; i < list.length; i++) { try { await S.deleteBlob(list[i].id); } catch (e) {} try { S.revokeDocURL(list[i].id); } catch (e2) {} }
+    S.state.trash = []; S.save();
+  };
+  S.openTrashSheet = function () {
+    S.purgeTrash().catch(function () {});
+    var list = Array.isArray(S.state.trash) ? S.state.trash : [];
+    var rows = list.length ? list.map(function (d) {
+      var daysLeft = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - (Number(d.deletedAt) || Date.now())) / 86400000));
+      return '<div class="row-card" style="cursor:default"><span class="stat-ico ico-gray">' + S.icon('trash', 18) + '</span><div class="row-main"><div class="row-title">' + S.esc(d.name) + '</div><div class="row-sub">Supprimé · encore ' + daysLeft + ' jour' + (daysLeft > 1 ? 's' : '') + '</div></div><button type="button" class="btn btn-ghost btn-sm" data-action="restore-trash" data-id="' + S.esc(d.id) + '">Restaurer</button></div>';
+    }).join('') : '<div class="empty" style="padding:24px 14px"><div class="empty-ico">' + S.icon('trash', 24) + '</div><h3>Corbeille vide</h3><p>Les documents supprimés restent ici 30 jours avant d’être effacés définitivement.</p></div>';
+    var body = '<p class="small muted" style="margin-bottom:12px">Les documents supprimés sont conservés ' + TRASH_DAYS + ' jours sur cet appareil, puis effacés automatiquement.</p><div class="list">' + rows + '</div>' + (list.length ? '<button type="button" class="btn btn-danger btn-sm" style="margin-top:12px" data-action="empty-trash">Vider la corbeille</button>' : '');
+    S.openSheet({ title: 'Corbeille', subtitle: 'Suppression réversible pendant 30 jours', body: body, onMount: function (wrap) {
+      wrap.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('[data-action]') : null; if (!b) return;
+        var act = b.getAttribute('data-action');
+        if (act === 'restore-trash') { S.restoreTrashDoc(b.getAttribute('data-id')); S.closeSheet(wrap); S.refresh(true); S.toast('Document restauré.'); }
+        if (act === 'empty-trash') { S.emptyTrash().then(function () { S.closeSheet(wrap); S.refresh(true); S.toast('Corbeille vidée.'); }); }
+      });
+    } });
+  };
+  S.actions['open-trash'] = function () { S.openTrashSheet(); };
+  S.bulkDeleteDocuments = async function (ids) { for (var i = 0; i < ids.length; i++) await S.deleteDocument(ids[i]); S.save(); };
+  S.bulkClassifyDocuments = function (ids, category) { if (!S.DOC_CATEGORIES[category]) return 0; var n = 0; S.state.documents.forEach(function (d) { if (ids.indexOf(d.id) >= 0) { d.category = category; n += 1; } }); S.save(); return n; };
+
+  /* Export CSV consolidé des dépenses (achats + paiements d’abonnements). */
+  S.expensesRows = function () {
+    var rows = [];
+    (S.state.purchases || []).forEach(function (p) { rows.push({ date: p.date || '', type: 'Achat', name: p.name || '', category: p.category || 'Autre', store: p.store || '', amount: Number(p.amount) || 0, note: p.note || '' }); });
+    (S.state.subscriptions || []).forEach(function (sub) { (sub.payments || []).forEach(function (pay) { rows.push({ date: pay.date || '', type: 'Abonnement', name: sub.name || '', category: sub.category || 'Autre', store: '', amount: Number(pay.amount) || 0, note: sub.name || '' }); }); });
+    rows.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    return rows;
+  };
+  S.exportExpensesCSV = function () {
+    var list = S.expensesRows(); if (!list.length) { S.toast('Aucune dépense à exporter.', 'error'); return null; }
+    function cell(v) { var t = String(v == null ? '' : v); return /[";\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }
+    var rows = [['Date', 'Type', 'Nom', 'Catégorie', 'Magasin', 'Montant', 'Note']];
+    list.forEach(function (r) { rows.push([r.date, r.type, r.name, r.category, r.store, String(Math.round(r.amount * 100) / 100).replace('.', ','), r.note]); });
+    var csv = '\uFEFF' + rows.map(function (r) { return r.map(cell).join(';'); }).join('\r\n');
+    S.triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'savely-depenses-' + S.todayISO() + '.csv');
+    S.toast('Export CSV des dépenses téléchargé.');
+    return list.length;
+  };
+  S.actions['export-expenses-csv'] = function () { S.exportExpensesCSV(); };
+
+  /* Graphique SVG des dépenses par mois et par catégorie. */
+  S.spendingSeries = function () {
+    var now = new Date(); var months = []; var map = {};
+    for (var i = 5; i >= 0; i--) { var d = new Date(now.getFullYear(), now.getMonth() - i, 1); var key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); map[key] = { key: key, label: d.toLocaleDateString('fr-FR', { month: 'short' }), total: 0 }; months.push(map[key]); }
+    S.expensesRows().forEach(function (r) { var k = String(r.date || '').slice(0, 7); if (map[k]) map[k].total += r.amount; });
+    var cats = {}; S.expensesRows().forEach(function (r) { cats[r.category || 'Autre'] = (cats[r.category || 'Autre'] || 0) + r.amount; });
+    var catList = Object.keys(cats).map(function (k) { return { name: k, total: cats[k] }; }).sort(function (a, b) { return b.total - a.total; }).slice(0, 5);
+    return { months: months, categories: catList };
+  };
+  S.spendingChartHTML = function () {
+    var data = S.spendingSeries(); var max = Math.max.apply(null, data.months.map(function (m) { return m.total; }).concat([1]));
+    var bars = data.months.map(function (m, i) { var h = Math.max(4, Math.round((m.total / max) * 110)); var x = 16 + i * 62; return '<rect x="' + x + '" y="' + (130 - h) + '" width="38" height="' + h + '" rx="8" fill="#10B981"></rect><text x="' + (x + 19) + '" y="148" text-anchor="middle" font-size="10" fill="#9FB3AC">' + S.esc(m.label) + '</text><text x="' + (x + 19) + '" y="' + (123 - h) + '" text-anchor="middle" font-size="10" fill="#DCEBE5">' + (m.total ? Math.round(m.total) + ' €' : '') + '</text>'; }).join('');
+    var cats = data.categories.length ? data.categories.map(function (c) { return '<span class="chip" style="cursor:default">' + S.esc(c.name) + ' · ' + S.money(c.total) + '</span>'; }).join('') : '<span class="small muted">Ajoute des achats ou des paiements pour voir la répartition.</span>';
+    return '<section class="panel" aria-label="Dépenses des six derniers mois"><div class="panel-head"><div class="panel-title">' + S.icon('trend', 18) + ' Dépenses des 6 derniers mois</div></div><svg viewBox="0 0 392 155" role="img" aria-label="Graphique des dépenses mensuelles" style="width:100%;height:auto;display:block">' + bars + '</svg><div class="chips" style="margin-top:10px">' + cats + '</div></section>';
+  };
+
+  /* Lecture automatique d’un ticket sur l’appareil (PDF texte ou TextDetector). */
+  S.extractTicketText = async function (file) {
+    if (!file) throw new Error('Aucun fichier sélectionné.');
+    var isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    if (isPdf) {
+      var lib = await S.ensurePdfLib(); var data = new Uint8Array(await file.arrayBuffer());
+      var pdf = await lib.getDocument({ data: data, isEvalSupported: false }).promise; var out = [];
+      for (var n = 1; n <= pdf.numPages; n++) { var page = await pdf.getPage(n); var tc = await page.getTextContent(); out.push((tc.items || []).map(function (it) { return it.str || ''; }).join(' ')); }
+      return out.join('\n');
+    }
+    if (typeof window.TextDetector === 'function') {
+      var bmp = await createImageBitmap(file); var detected = await new window.TextDetector().detect(bmp); return (detected || []).map(function (d) { return d.rawText || ''; }).join('\n');
+    }
+    throw new Error('La lecture automatique d’image n’est pas disponible dans ce navigateur. Saisis les informations manuellement.');
+  };
+  S.ocrTicket = async function (file) {
+    var text = await S.extractTicketText(file); var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var amount = null; var date = null; var store = lines.length ? lines[0].slice(0, 80) : '';
+    var m;
+    for (var i = 0; i < lines.length; i++) {
+      if (amount === null) { m = lines[i].match(/(?:total|montant|ttc|pay[ée])\D{0,12}(\d{1,4}[.,]\d{2})/i) || lines[i].match(/(\d{1,4}[.,]\d{2})\s*(?:€|eur)/i); if (m) amount = S.normAmount(m[1]); }
+      if (!date) { m = lines[i].match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/); if (m) { var dd = Number(m[1]), mm = Number(m[2]), yy = Number(m[3]); if (mm > 0 && mm <= 12 && dd > 0 && dd <= 31) date = yy + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0'); } else { m = lines[i].match(/\b(20\d{2})-(\d{2})-(\d{2})\b/); if (m) date = m[0]; } }
+    }
+    return { store: store, date: date, amount: amount, text: text, lines: lines.length };
   };
 })(window.SAVELY = window.SAVELY || {});
 

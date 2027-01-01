@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; img-src 'self' data: blob: https://*.googleusercontent.com https://accounts.google.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' https://accounts.google.com https://challenges.cloudflare.com; connect-src 'self' blob: https://savely-email-verify.mahe-savely.workers.dev https://accounts.google.com https://challenges.cloudflare.com; frame-src 'self' blob: https://accounts.google.com https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#060A09">
 <title>Confidentialité & données — SAVELY</title>
@@ -11,11 +12,11 @@
 <meta property="og:title" content="Confidentialité & données — SAVELY">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="fr_FR">
-<link rel="manifest" href="./manifest.webmanifest?v=3.2.0">
+<link rel="manifest" href="./manifest.webmanifest?v=3.3.0">
 <link rel="icon" href="./favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-<link rel="stylesheet" href="./assets/app.css?v=3.2.0">
+<link rel="stylesheet" href="./assets/app.css?v=3.3.0">
 <style>
 .legal-wrap{max-width:820px;margin:0 auto;padding:26px 18px 60px}
 .legal-top{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:24px}
@@ -74,7 +75,7 @@
       <li><strong>Ton compte local</strong> : prénom, adresse e-mail, empreinte PBKDF2 de ton mot de passe (le mot de passe n’est pas stocké en clair) et, si tu l’as associé, ton identifiant Google et l’adresse de ta photo de profil.</li>
       <li><strong>Tes données</strong> : abonnements, achats, documents, garanties, retours, promotions, notifications et réglages.</li>
       <li><strong>Tes fichiers</strong> : photos, tickets, factures et PDF sont stockés dans la base <code>savely-media</code> de ce navigateur. Ils restent sur cet appareil et ne sont jamais envoyés à SAVELY.</li>
-      <li><strong>Tes sauvegardes</strong> : le fichier JSON que tu exportes toi-même inclut tes données et tes fichiers (jusqu’à 20 Mo par document).</li>
+      <li><strong>Tes sauvegardes</strong> : l’archive ZIP (ou le fichier .savely chiffré par mot de passe) que tu exportes toi-même inclut tes données et tes fichiers (jusqu’à 20 Mo par document). Les anciennes sauvegardes JSON restent importables.</li>
     </ul>
     <p style="margin-top:11px"><strong>Important : les fichiers et les sauvegardes ne sont pas chiffrés.</strong> Toute personne qui a accès à cet appareil et arrive à ouvrir ce navigateur ou SAVELY peut consulter tes données. Utilise un code d’écran sur ton téléphone et un mot de passe solide. Si tu changes d’appareil ou effaces les données du navigateur, rien n’est récupérable sans sauvegarde.</p>
     <p>Il n’y a aucune synchronisation entre appareils : chaque navigateur a ses propres données.</p>
@@ -112,7 +113,7 @@
 
   <section class="legal-card legal-good">
     <h2>3. Vérification de l’e-mail : comment ça marche aujourd’hui</h2>
-    <p>Depuis SAVELY 3.2.0, le code à 6 chiffres est <strong>créé et vérifié par un Cloudflare Worker</strong>, et non plus par ton navigateur. Le Worker stocke seulement une empreinte (HMAC) du code dans Cloudflare KV, avec une expiration de 10 minutes et un compteur de tentatives.</p>
+    <p>Depuis SAVELY 3.3.0, le code à 6 chiffres est <strong>créé et vérifié par un Cloudflare Worker</strong>, et non plus par ton navigateur. Le Worker stocke seulement une empreinte (HMAC) du code dans Cloudflare KV, avec une expiration de 10 minutes et un compteur de tentatives.</p>
     <ul>
       <li>Le code n’est jamais écrit dans le stockage du navigateur, et la clé privée EmailJS reste dans les secrets Cloudflare : elle n’est pas dans le site.</li>
       <li>Le Worker limite les demandes (30 secondes entre deux envois, 3 envois par 10 minutes et par adresse, 20 par 10 minutes et par IP), puis supprime le code après 5 essais ratés ou après son utilisation.</li>
@@ -142,8 +143,8 @@
     </ul>
   </section>
 
-  <p class="legal-note">Version de travail à me faire relire avant diffusion officielle. Cette page décrit le fonctionnement de SAVELY 3.2.0 au 1<sup>er</sup> janvier 2027 ; elle ne remplace pas les politiques de confidentialité propres à Cloudflare, EmailJS, Google ou GitHub.</p>
-  <p class="legal-foot"><a href="./">Retour à SAVELY</a> · SAVELY 3.2.0</p>
+  <p class="legal-note">Version de travail à me faire relire avant diffusion officielle. Cette page décrit le fonctionnement de SAVELY 3.3.0 au 1<sup>er</sup> janvier 2027 ; elle ne remplace pas les politiques de confidentialité propres à Cloudflare, EmailJS, Google ou GitHub.</p>
+  <p class="legal-foot"><a href="./">Retour à SAVELY</a> · SAVELY 3.3.0</p>
 </main>
 </body>
 </html>
