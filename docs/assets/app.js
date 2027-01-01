@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.3.0';
+  S.APP_VERSION = '4.3.1';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -1178,7 +1178,7 @@
             var who = res.acc.name ? ', ' + res.acc.name : '';
             var msg = res.isNew ? ('Bienvenue' + who + ' ! Ton compte Google est connecté.') : (res.linked ? 'Compte Google associé. Bonjour' + who + ' !' : 'Bonjour' + who + ' !');
             S.accountsAfterLogin(msg);
-            if (credential && typeof S.serverGoogleSync === 'function') S.serverGoogleSync(credential).then(function (acc) { if (acc && acc.role === 'admin') S.toast('Compte serveur administrateur synchronisé.'); }).catch(function (e) { console.warn('SAVELY serveur', e && e.message); });
+            if (credential && typeof S.serverGoogleSync === 'function') S.serverGoogleSync(credential).then(function (acc) { if (acc && acc.role === 'admin') S.toast('Compte serveur administrateur synchronisé.'); }).catch(function (e) { console.warn('SAVELY serveur', e && e.message); if (typeof S.toast === 'function') S.toast('Connexion Google réussie, mais le compte serveur n’a pas pu être synchronisé. Réessaie depuis Aide IA.', 'error'); });
           } catch (err) { S.toast(err && err.message ? err.message : 'Connexion Google impossible.', 'error'); }
         },
         onError: function (err) { console.warn('SAVELY Google', err && err.message); }
@@ -5610,7 +5610,22 @@
   var origRender = S.renderCurrent;
   S.renderCurrent = function () { var r = origRender.apply(S, arguments); try { setTimeout(S.enhanceAdminButton, 50); } catch (e) {} return r; };
   var origServer = S.serverGoogleSync;
-  if (typeof origServer === 'function') S.serverGoogleSync = async function () { var r = await origServer.apply(S, arguments); try { S.renderShell(); S.enhanceAdminButton(); } catch (e) {} return r; };
+  if (typeof origServer === 'function') S.serverGoogleSync = async function () {
+    var r = await origServer.apply(S, arguments);
+    try {
+      var applyAdmin = function () {
+        try {
+          S.renderShell();
+          if (typeof S.renderCurrent === 'function') S.renderCurrent();
+          S.enhanceAdminButton();
+        } catch (e) {}
+      };
+      /* L’écran de connexion est retiré après 360 ms : on attend sa disparition pour créer le bouton Admin. */
+      if (document.getElementById('authScreen')) setTimeout(applyAdmin, 420);
+      else applyAdmin();
+    } catch (e) {}
+    return r;
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(S.enhanceAdminButton, 200); }); else setTimeout(S.enhanceAdminButton, 200);
 })(window.SAVELY = window.SAVELY || {});
 
