@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.5.0';
+  S.APP_VERSION = '3.6.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5257,4 +5257,86 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', S.boot);
   else S.boot();
+})(window.SAVELY = window.SAVELY || {});
+
+/* SAVELY 3.6 — bouton IA flottant, synchronisation centrale et Apple */
+(function (S) {
+  'use strict';
+  function ensureStyles() {
+    if (document.getElementById('savely36-styles')) return;
+    var st = document.createElement('style'); st.id = 'savely36-styles';
+    st.textContent = '@keyframes savelyPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}.savely-ai-fab{position:fixed;right:16px;bottom:82px;z-index:9500;width:58px;height:58px;border-radius:50%;border:1px solid rgba(52,211,153,.55);background:linear-gradient(145deg,#10B981,#059669);color:#03130d;font-weight:900;font-size:15px;box-shadow:0 10px 30px rgba(16,185,129,.38);cursor:pointer;display:flex;align-items:center;justify-content:center;letter-spacing:.02em}.savely-ai-fab:hover{animation:savelyPulse .9s ease-in-out infinite}.savely-ai-panel{position:fixed;right:16px;bottom:150px;z-index:9501;width:min(365px,calc(100vw - 32px));max-height:min(65vh,520px);display:none;flex-direction:column;border-radius:22px;border:1px solid rgba(52,211,153,.3);background:#0c1412;color:#eef7f3;box-shadow:0 24px 70px rgba(0,0,0,.55);overflow:hidden}.savely-ai-panel.open{display:flex}.savely-ai-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.08);font-weight:800}.savely-ai-body{padding:12px;overflow:auto;display:flex;flex-direction:column;gap:8px;min-height:120px}.savely-ai-msg{max-width:88%;padding:8px 11px;border-radius:14px;font-size:13px;line-height:1.45;white-space:pre-wrap}.savely-ai-msg.user{align-self:flex-end;background:rgba(16,185,129,.25)}.savely-ai-msg.bot{align-self:flex-start;background:rgba(255,255,255,.08)}.savely-ai-form{display:flex;gap:7px;padding:10px;border-top:1px solid rgba(255,255,255,.08)}.savely-ai-form input{flex:1;min-width:0;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:#111c19;color:#fff;padding:10px 11px;font-size:13px}.savely-ai-form button{border:0;border-radius:14px;padding:0 14px;background:#10B981;color:#03130d;font-weight:800;cursor:pointer}';
+    document.head.appendChild(st);
+  }
+  S.openCenterSyncLogin = function () {
+    if (document.getElementById('centerSyncLogin')) return;
+    var ov = document.createElement('div'); ov.id = 'centerSyncLogin'; ov.style.cssText = 'position:fixed;inset:0;z-index:9600;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px';
+    var card = document.createElement('div'); card.style.cssText = 'width:min(420px,100%);background:#0c1412;color:#eef7f3;border:1px solid rgba(52,211,153,.35);border-radius:22px;padding:22px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.55)';
+    card.innerHTML = '<div style="font-weight:900;font-size:18px;margin-bottom:8px">Synchroniser avec mon compte</div><p style="font-size:13px;line-height:1.55;opacity:.8;margin:0 0 14px">Connecte-toi avec Google pour relier tes abonnements à ton compte serveur sécurisé. Rien n’est envoyé sans ton accord.</p><div id="centerSyncGoogleSlot"></div><button type="button" id="centerSyncClose" class="btn btn-ghost btn-sm" style="margin-top:12px">Fermer</button>';
+    ov.appendChild(card); document.body.appendChild(ov);
+    card.querySelector('#centerSyncClose').addEventListener('click', function () { ov.remove(); });
+    ov.addEventListener('click', function (e) { if (e.target === ov) ov.remove(); });
+    var slot = card.querySelector('#centerSyncGoogleSlot');
+    if (typeof S.mountGoogleButton === 'function') S.mountGoogleButton(slot, {
+      text: 'signin_with',
+      onProfile: async function (profile, credential) {
+        try {
+          await S.serverGoogleSync(credential);
+          ov.remove();
+          if (S.serverSyncEnabled()) {
+            await S.pullSubscriptionsFromServer().then(function (remote) { S.mergeServerSubscriptions(remote); return S.pushSubscriptionsToServer(); });
+            if (S.refresh) S.refresh();
+          } else { S.toast('Compte Google relié. Synchronisation désactivée.'); }
+        } catch (err) { S.toast(err && err.message ? err.message : 'Connexion serveur impossible.', 'error'); }
+      },
+      onError: function (err) { S.toast(err && err.message ? err.message : 'Connexion Google impossible.', 'error'); }
+    });
+  };
+  window.SAVELY_SYNC_NOW = async function () {
+    if (!S.serverSession) { S.openCenterSyncLogin(); return; }
+    if (!S.serverSyncEnabled()) {
+      if (!window.confirm('Accepter la synchronisation de tes abonnements avec ton compte serveur sécurisé ?')) return;
+      S.setServerSyncEnabled(true);
+    }
+    try {
+      await S.pullSubscriptionsFromServer().then(function (remote) { S.mergeServerSubscriptions(remote); return S.pushSubscriptionsToServer(); });
+      if (S.refresh) S.refresh();
+    } catch (err) { S.toast(err && err.message ? err.message : 'Synchronisation impossible.', 'error'); }
+  };
+  S.enhanceGlobalUI = function () {
+    ensureStyles();
+    if (!document.getElementById('savelyAiFab')) {
+      var fab = document.createElement('button'); fab.id = 'savelyAiFab'; fab.type = 'button'; fab.className = 'savely-ai-fab'; fab.setAttribute('aria-label', 'Ouvrir l’assistant IA SAVELY'); fab.textContent = 'IA';
+      var panel = document.createElement('div'); panel.id = 'savelyAiPanel'; panel.className = 'savely-ai-panel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Assistant IA SAVELY');
+      panel.innerHTML = '<div class="savely-ai-head"><span>Assistant IA</span><span><a href="aide-ia.html" style="color:#34D399;font-size:12px;margin-right:10px;text-decoration:none">Page complète</a><button type="button" id="savelyAiClose" aria-label="Fermer" style="background:none;border:0;color:#fff;font-size:19px;cursor:pointer">×</button></span></div><div class="savely-ai-body" id="savelyAiBody"><div class="savely-ai-msg bot">Bonjour, pose-moi une question sur tes abonnements, tes achats ou SAVELY.</div></div><form class="savely-ai-form" id="savelyAiForm"><input id="savelyAiInput" type="text" maxlength="1000" placeholder="Écris ton message…" aria-label="Message à l’assistant IA"><button type="submit">Envoyer</button></form>';
+      document.body.appendChild(fab); document.body.appendChild(panel);
+      var history = [];
+      function addMsg(role, text) { var b = document.getElementById('savelyAiBody'); var d = document.createElement('div'); d.className = 'savely-ai-msg ' + (role === 'user' ? 'user' : 'bot'); d.textContent = text; b.appendChild(d); b.scrollTop = b.scrollHeight; }
+      fab.addEventListener('click', function () { panel.classList.toggle('open'); if (panel.classList.contains('open')) document.getElementById('savelyAiInput').focus(); });
+      panel.querySelector('#savelyAiClose').addEventListener('click', function () { panel.classList.remove('open'); });
+      panel.querySelector('#savelyAiForm').addEventListener('submit', async function (e) {
+        e.preventDefault(); var inp = document.getElementById('savelyAiInput'); var q = inp.value.trim(); if (!q) return; inp.value = ''; addMsg('user', q); history.push({ role: 'user', content: q }); history = history.slice(-12);
+        var send = panel.querySelector('.savely-ai-form button'); send.disabled = true;
+        try {
+          var headers = { 'Content-Type': 'application/json' }; if (S.serverSession && S.serverSession.token) headers.Authorization = 'Bearer ' + S.serverSession.token;
+          var res = await fetch(S.VERIFY_ENDPOINT + '/ai/chat', { method: 'POST', headers: headers, body: JSON.stringify({ messages: history }) });
+          var data = await res.json(); if (!res.ok || !data.ok) throw new Error((data && data.message) || 'Assistant indisponible.');
+          addMsg('assistant', data.answer); history.push({ role: 'assistant', content: data.answer }); history = history.slice(-12);
+        } catch (err) { addMsg('assistant', err && err.message ? err.message : 'Assistant indisponible.'); }
+        send.disabled = false;
+      });
+    }
+    var view = document.getElementById('view');
+    if (view && document.body.dataset.page === 'dashboard' && !document.getElementById('centerSyncCard')) {
+      var wrap = document.createElement('div'); wrap.id = 'centerSyncCard'; wrap.style.cssText = 'display:flex;justify-content:center;margin:0 0 16px';
+      wrap.innerHTML = '<div class="panel" style="width:min(100%,540px);text-align:center;padding:18px"><div style="font-weight:900;font-size:16px;margin-bottom:5px">Synchroniser avec mon compte</div><p class="small muted" style="margin:0 0 12px;line-height:1.5">Retrouve tes abonnements sur tous tes appareils, avec ton accord.</p><button type="button" id="centerSyncBtn" class="btn btn-primary">Synchroniser avec mon compte</button><div id="centerSyncStatus" class="small muted" style="margin-top:8px"></div></div>';
+      view.insertBefore(wrap, view.firstChild);
+      wrap.querySelector('#centerSyncBtn').addEventListener('click', function () { window.SAVELY_SYNC_NOW(); });
+      var status = wrap.querySelector('#centerSyncStatus'); status.textContent = S.serverSession ? (S.serverSyncEnabled() ? 'Synchronisation active pour ' + (S.serverSession.email || 'ton compte') : 'Synchronisation désactivée — clique pour l’activer.') : 'Connexion Google requise pour synchroniser.';
+    }
+  };
+  var origRender = S.renderCurrent;
+  S.renderCurrent = function () { var r = origRender.apply(S, arguments); try { setTimeout(S.enhanceGlobalUI, 0); } catch (e) {} return r; };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(S.enhanceGlobalUI, 0); });
+  else setTimeout(S.enhanceGlobalUI, 0);
 })(window.SAVELY = window.SAVELY || {});
