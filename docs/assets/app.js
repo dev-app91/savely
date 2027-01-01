@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.5.0';
+  S.APP_VERSION = '4.6.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -3504,9 +3504,11 @@
           var f = input.files && input.files[0];
           if (!f) { errEl.textContent = 'Choisis une image ou un PDF de ticket à lire.'; errEl.classList.add('show'); return; }
           var old = ocrBtn.innerHTML; ocrBtn.disabled = true; ocrBtn.innerHTML = '<span class="spinner"></span> Lecture…';
+          S._ocrProgress = function (m) { if (m && m.status === 'recognizing text') ocrBtn.innerHTML = '<span class="spinner"></span> Lecture ' + Math.round((m.progress || 0) * 100) + ' %'; };
           try {
             var res = await S.ocrTicket(f);
-            var msg = 'Informations détectées (à vérifier avant d’enregistrer) :\n' + (res.store ? 'Commerçant : ' + res.store + '\n' : '') + (res.date ? 'Date : ' + res.date + '\n' : '') + (res.amount != null ? 'Montant : ' + String(res.amount).replace('.', ',') + ' €' : 'Montant non détecté');
+            var confidence = res.confidence ? '\nFiabilité OCR : ' + res.confidence + ' %' : '';
+            var msg = 'Informations détectées — vérifie-les avant d’enregistrer :\n' + (res.store ? 'Commerçant : ' + res.store + '\n' : '') + (res.date ? 'Date : ' + res.date + '\n' : '') + (res.amount != null ? 'Montant : ' + String(res.amount).replace('.', ',') + ' €' : 'Montant non détecté') + confidence;
             if (window.confirm(msg)) {
               if (res.date) wrap.querySelector('#dfDate').value = res.date;
               if (res.amount != null && res.amount >= 0) wrap.querySelector('#dfAmount').value = String(res.amount);
@@ -3514,6 +3516,7 @@
               var cat = wrap.querySelector('#dfCategory'); if (cat) cat.value = 'ticket';
             }
           } catch (err) { S.toast(err && err.message ? err.message : 'Lecture impossible.', 'error'); }
+          S._ocrProgress = null;
           ocrBtn.disabled = false; ocrBtn.innerHTML = old;
         });
         form.addEventListener('submit', async function (e) {
@@ -4364,17 +4367,25 @@
     return Notification.permission;
   }
 
+  function pushConfigured() {
+    return !!(S.serverSession && S.serverSession.token && ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window));
+  }
+
   function notifStatusHTML() {
     var st = notifState();
     var on = st === 'granted' && S.state.settings.browserNotifs;
+    var pushOk = pushConfigured();
+    var pushOn = pushOk && S.pushSubscribed === true;
     var p;
     if (st === 'unsupported') p = S.isIOS() ? 'Sur iPhone, ajoute d’abord SAVELY à l’écran d’accueil pour pouvoir recevoir des notifications.' : 'Ce navigateur ne prend pas en charge les notifications système. Les rappels restent disponibles dans l’application.';
     else if (st === 'denied') p = 'Les notifications sont bloquées pour ce site. Tu peux les autoriser dans les réglages du navigateur, puis revenir ici.';
-    else if (on) p = 'Activées sur cet appareil. Un aperçu peut être envoyé à l’ouverture de l’application.';
+    else if (on && pushOn) p = 'Activées : rappel avant chaque paiement, même application fermée (message push chiffré envoyé par le serveur sécurisé).';
+    else if (on && pushOk) p = 'Notifications appareil activées. Le push serveur est en cours d’activation pour recevoir aussi les rappels application fermée.';
+    else if (on) p = 'Activées sur cet appareil. Connecte ton compte serveur Google dans Aide IA pour recevoir aussi les rappels quand l’application est fermée.';
     else if (st === 'granted') p = 'Autorisation accordée, notifications désactivées dans SAVELY.';
-    else p = 'Autorise SAVELY à afficher les rappels de ton appareil. Rien n’est envoyé à un serveur.';
-    return '<div class="switch-row"><div><strong>Notifications de l’appareil</strong><p>' + S.esc(p) + '</p></div><button type="button" class="switch' + (on ? ' on' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="Activer ou désactiver les notifications de l’appareil" data-action="toggle-device-notifs"' + (st === 'unsupported' || st === 'denied' ? ' disabled' : '') + '></button></div>' +
-      (on ? '<div style="margin-top:10px"><button type="button" class="btn btn-soft btn-sm" data-action="test-notif">' + S.icon('bell', 15) + ' Envoyer une notification de test</button></div>' : '');
+    else p = pushOk ? 'Autorise les notifications pour recevoir un rappel avant chaque paiement, même application fermée. Les messages push sont chiffrés et aucune clé privée n’est exposée.' : 'Autorise SAVELY à afficher les rappels de ton appareil. Pour les alertes application fermée, connecte ton compte Google dans Aide IA.';
+    return '<div class="switch-row"><div><strong>Notifications avant paiement</strong><p>' + S.esc(p) + '</p></div><button type="button" class="switch' + (on ? ' on' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="Activer ou désactiver les notifications avant paiement" data-action="toggle-device-notifs"' + (st === 'unsupported' || st === 'denied' ? ' disabled' : '') + '></button></div>' +
+      (on ? '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-soft btn-sm" data-action="test-notif">' + S.icon('bell', 15) + ' Tester l’appareil</button>' + (pushOk ? '<button type="button" class="btn btn-soft btn-sm" data-action="test-push">' + S.icon('shield', 15) + ' Tester le push serveur</button>' : '') + '</div>' : '');
   }
 
   S.PAGES.settings = {
@@ -4515,26 +4526,45 @@
     var st = notifState();
     if (st === 'unsupported') { S.toast('Notifications système non prises en charge sur cet appareil.', 'error'); return; }
     if (st === 'denied') { S.toast('Notifications bloquées dans les réglages du navigateur.', 'error'); return; }
-    if (st === 'granted') {
-      S.state.settings.browserNotifs = !S.state.settings.browserNotifs;
+    if (st === 'granted' && S.state.settings.browserNotifs) {
+      S.state.settings.browserNotifs = false;
       S.save(); S.refresh();
-      S.toast(S.state.settings.browserNotifs ? 'Notifications de l’appareil activées.' : 'Notifications de l’appareil désactivées.');
+      if (typeof S.unsubscribePush === 'function') S.unsubscribePush({ silent: true }).catch(function () {});
+      S.toast('Notifications désactivées.');
       return;
     }
+    function activate() {
+      S.state.settings.browserNotifs = true;
+      S.save(); S.refresh();
+      S.toast('Notifications activées sur cet appareil.');
+      if (typeof S.subscribePush === 'function' && pushConfigured()) {
+        S.subscribePush().then(function () {
+          try { S.refresh(); } catch (e) {}
+          S.toast('Rappel push serveur activé : tu seras prévenu avant chaque paiement, même application fermée.');
+        }).catch(function (err) {
+          try { S.notifyPaymentRemindersNow(); } catch (e) {}
+          S.toast('Notifications appareil activées. Push serveur : ' + ((err && err.message) || 'indisponible'), 'error');
+        });
+      } else {
+        try { S.notifyPaymentRemindersNow(); S.deviceNotify({ title: 'SAVELY est prête', body: 'Tu recevras ici tes rappels de paiements, garanties et retours.', key: 'welcome:' + Date.now() }); } catch (e) {}
+      }
+    }
+    if (st === 'granted') { activate(); return; }
     try {
       var perm = await Notification.requestPermission();
-      if (perm === 'granted') {
-        S.state.settings.browserNotifs = true;
-        S.save(); S.refresh();
-        S.toast('Notifications de l’appareil activées.');
-        S.deviceNotify({ title: 'SAVELY est prête', body: 'Tu recevras ici tes rappels de paiements, garanties et retours.', key: 'welcome:' + Date.now() });
-      } else { S.toast('Permission refusée : les rappels restent dans l’application.', 'error'); S.refresh(); }
+      if (perm === 'granted') activate();
+      else { S.toast('Permission refusée : les rappels restent dans l’application.', 'error'); S.refresh(); }
     } catch (e) { S.toast('Demande de permission impossible.', 'error'); }
   };
 
   S.actions['test-notif'] = function () {
     S.deviceNotify({ title: 'Test SAVELY', body: 'Les notifications de cet appareil fonctionnent.', key: 'test:' + Date.now() });
     S.toast('Notification de test envoyée.');
+  };
+
+  S.actions['test-push'] = function () {
+    if (typeof S.sendPushTest !== 'function') { S.toast('Notifications push indisponibles.', 'error'); return; }
+    S.sendPushTest();
   };
 
   S.actions['export-backup'] = async function () {
@@ -5016,30 +5046,137 @@
     return '<section class="panel" aria-label="Dépenses des six derniers mois"><div class="panel-head"><div class="panel-title">' + S.icon('trend', 18) + ' Dépenses des 6 derniers mois</div></div><svg viewBox="0 0 392 155" role="img" aria-label="Graphique des dépenses mensuelles" style="width:100%;height:auto;display:block">' + bars + '</svg><div class="chips" style="margin-top:10px">' + cats + '</div></section>';
   };
 
-  /* Lecture automatique d’un ticket sur l’appareil (PDF texte ou TextDetector). */
-  S.extractTicketText = async function (file) {
+  /* SAVELY 4.6 — lecture réelle des tickets et factures (PDF texte ou OCR local Tesseract.js) */
+  var ocrLibPromise = null;
+  S.ensureOcrLib = function () {
+    if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') return Promise.resolve(window.Tesseract);
+    if (ocrLibPromise) return ocrLibPromise;
+    ocrLibPromise = new Promise(function (resolve, reject) {
+      var sc = document.createElement('script');
+      sc.src = new URL('./assets/vendor/tesseract.min.js?v=4.6.0', document.baseURI).href;
+      sc.async = true;
+      sc.onload = function () {
+        if (window.Tesseract && typeof window.Tesseract.createWorker === 'function') resolve(window.Tesseract);
+        else { ocrLibPromise = null; reject(new Error('Le moteur OCR local n’a pas pu démarrer.')); }
+      };
+      sc.onerror = function () { ocrLibPromise = null; reject(new Error('Impossible de charger le moteur OCR local. Vérifie ta connexion puis réessaie.')); };
+      document.head.appendChild(sc);
+    });
+    return ocrLibPromise;
+  };
+  S._ocrWorkerPromise = null;
+  S.ocrImageText = async function (source, onProgress) {
+    var lib = await S.ensureOcrLib();
+    if (!S._ocrWorkerPromise) {
+      var workerPath = new URL('./assets/vendor/tesseract-worker.min.js?v=4.6.0', document.baseURI).href;
+      var corePath = new URL('./assets/vendor/', document.baseURI).href;
+      var langPath = new URL('./assets/vendor/tessdata', document.baseURI).href;
+      S._ocrWorkerPromise = lib.createWorker('fra+eng', 1, {
+        workerPath: workerPath,
+        corePath: corePath,
+        langPath: langPath,
+        logger: function (m) { if (typeof S._ocrProgress === 'function') { try { S._ocrProgress(m); } catch (e) {} } }
+      }).catch(function (err) { S._ocrWorkerPromise = null; throw err; });
+    }
+    var worker = await S._ocrWorkerPromise;
+    var out = await worker.recognize(source);
+    var txt = (out && out.data && out.data.text) ? out.data.text : String(out || '');
+    var conf = out && out.data && typeof out.data.confidence === 'number' ? out.data.confidence : 0;
+    return { text: txt, confidence: conf };
+  };
+  S.prepareOcrImage = async function (file) {
+    try {
+      if (!file || typeof createImageBitmap !== 'function') return file;
+      var bmp = await createImageBitmap(file);
+      var max = 2200;
+      var scale = Math.min(1, max / Math.max(bmp.width || 1, bmp.height || 1));
+      if (scale >= 0.98) { if (bmp.close) bmp.close(); return file; }
+      var w = Math.max(1, Math.round(bmp.width * scale));
+      var h = Math.max(1, Math.round(bmp.height * scale));
+      var canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+      var ctx = canvas.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(bmp, 0, 0, w, h);
+      if (bmp.close) bmp.close();
+      var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, 'image/jpeg', 0.92); });
+      return blob || file;
+    } catch (e) { return file; }
+  };
+  S.extractTicketText = async function (file, onProgress) {
     if (!file) throw new Error('Aucun fichier sélectionné.');
     var isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
     if (isPdf) {
-      var lib = await S.ensurePdfLib(); var data = new Uint8Array(await file.arrayBuffer());
-      var pdf = await lib.getDocument({ data: data, isEvalSupported: false }).promise; var out = [];
-      for (var n = 1; n <= pdf.numPages; n++) { var page = await pdf.getPage(n); var tc = await page.getTextContent(); out.push((tc.items || []).map(function (it) { return it.str || ''; }).join(' ')); }
-      return out.join('\n');
+      var lib = await S.ensurePdfLib();
+      var data = new Uint8Array(await file.arrayBuffer());
+      var pdf = await lib.getDocument({ data: data, isEvalSupported: false }).promise;
+      var out = [];
+      for (var n = 1; n <= Math.min(pdf.numPages, 3); n++) {
+        var page = await pdf.getPage(n);
+        var tc = await page.getTextContent();
+        out.push((tc.items || []).map(function (it) { return it.str || ''; }).join(' '));
+      }
+      var pdfText = out.join('\n');
+      if (pdfText.replace(/\s+/g, '').length >= 12) return { text: pdfText, confidence: 100, kind: 'pdf-text' };
+      /* PDF scanné sans texte : rendu de la première page puis OCR local. */
+      var first = await pdf.getPage(1);
+      var viewport = first.getViewport({ scale: 2 });
+      var canvas = document.createElement('canvas'); canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+      var ctx = canvas.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await first.render({ canvasContext: ctx, viewport: viewport }).promise;
+      var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, 'image/png'); });
+      if (!blob) throw new Error('Impossible de préparer la page du PDF pour la lecture.');
+      var resPdf = await S.ocrImageText(blob, onProgress);
+      if (!resPdf.text || resPdf.text.replace(/\s+/g, '').length < 3) throw new Error('Aucun texte lisible dans ce PDF. Vérifie que la page est bien nette.');
+      return { text: resPdf.text, confidence: resPdf.confidence, kind: 'ocr-pdf' };
     }
-    if (typeof window.TextDetector === 'function') {
-      var bmp = await createImageBitmap(file); var detected = await new window.TextDetector().detect(bmp); return (detected || []).map(function (d) { return d.rawText || ''; }).join('\n');
-    }
-    throw new Error('La lecture automatique d’image n’est pas disponible dans ce navigateur. Saisis les informations manuellement.');
+    var img = file;
+    if (typeof S.isHeicFile === 'function' && S.isHeicFile(file)) img = await S.convertHeicFile(file);
+    img = await S.prepareOcrImage(img);
+    var res = await S.ocrImageText(img, onProgress);
+    if (!res.text || res.text.replace(/\s+/g, '').length < 3) throw new Error('Aucun texte lisible détecté. Reprends la photo bien à plat, avec plus de lumière, puis réessaie.');
+    return { text: res.text, confidence: res.confidence, kind: 'ocr-image' };
   };
-  S.ocrTicket = async function (file) {
-    var text = await S.extractTicketText(file); var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
-    var amount = null; var date = null; var store = lines.length ? lines[0].slice(0, 80) : '';
-    var m;
+  S.parseTicketText = function (text, confidence) {
+    var lines = String(text || '').split(/\r?\n/).map(function (l) { return l.replace(/[ \t]+/g, ' ').trim(); }).filter(Boolean);
+    var amount = null; var date = null; var store = '';
+    var badStore = /^(ticket|re[cç]u|facture|bon de commande|duplicata|merci|bienvenue|caisse|original|client|date|heure|tel|t[ée]l[ée]phone|www\.|https?:)/i;
     for (var i = 0; i < lines.length; i++) {
-      if (amount === null) { m = lines[i].match(/(?:total|montant|ttc|pay[ée])\D{0,12}(\d{1,4}[.,]\d{2})/i) || lines[i].match(/(\d{1,4}[.,]\d{2})\s*(?:€|eur)/i); if (m) amount = S.normAmount(m[1]); }
-      if (!date) { m = lines[i].match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\b/); if (m) { var dd = Number(m[1]), mm = Number(m[2]), yy = Number(m[3]); if (mm > 0 && mm <= 12 && dd > 0 && dd <= 31) date = yy + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0'); } else { m = lines[i].match(/\b(20\d{2})-(\d{2})-(\d{2})\b/); if (m) date = m[0]; } }
+      var l = lines[i];
+      if (!store && l.length >= 3 && l.length <= 90 && /[A-Za-zÀ-ÖØ-öø-ÿ]{3}/.test(l) && !/^\d+[\d\s.,\/-]*$/.test(l) && !badStore.test(l)) store = l.slice(0, 80);
     }
-    return { store: store, date: date, amount: amount, text: text, lines: lines.length };
+    var candidates = [];
+    for (var j = 0; j < lines.length; j++) {
+      var line = lines[j]; var low = line.toLowerCase();
+      var totalMatch = line.match(/(?:total|montant|ttc|à payer|a payer|net a payer|net à payer|pay[ée])\D{0,24}(\d{1,4}[.,]\d{2})/i);
+      if (totalMatch) { candidates.push({ value: S.normAmount(totalMatch[1]), score: 3, idx: j }); continue; }
+      var curMatch = line.match(/(\d{1,4}[.,]\d{2})\s*(?:€|eur)\b/i);
+      if (curMatch) { var score = /total|ttc|payer|montant/i.test(low) ? 3 : 1; candidates.push({ value: S.normAmount(curMatch[1]), score: score, idx: j }); }
+    }
+    candidates = candidates.filter(function (c) { return c.value !== null && isFinite(c.value) && c.value >= 0; });
+    if (candidates.length) {
+      candidates.sort(function (a, b) { return (b.score - a.score) || (b.idx - a.idx); });
+      amount = candidates[0].value;
+    }
+    for (var k = 0; k < lines.length && !date; k++) {
+      var m = lines[k].match(/\b(\d{1,2})\s*[\/.-]\s*(\d{1,2})\s*[\/.-]\s*(20\d{2}|\d{2})\b/);
+      if (m) {
+        var dd = Number(m[1]), mm = Number(m[2]), yy = Number(m[3]); if (yy < 100) yy += 2000;
+        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 && yy >= 2000 && yy <= 2100) {
+          var dt = new Date(yy, mm - 1, dd);
+          if (dt.getFullYear() === yy && dt.getMonth() === mm - 1 && dt.getDate() === dd) date = yy + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+        }
+      } else {
+        var iso = lines[k].match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+        if (iso) {
+          var y2 = Number(iso[1]), m2 = Number(iso[2]), d2 = Number(iso[3]);
+          if (m2 >= 1 && m2 <= 12 && d2 >= 1 && d2 <= 31) date = iso[0];
+        }
+      }
+    }
+    if (!store && lines.length) store = lines[0].slice(0, 80);
+    return { store: store, date: date, amount: amount, text: text, lines: lines.length, confidence: Math.round(Number(confidence) || 0) };
+  };
+  S.ocrTicket = async function (file, onProgress) {
+    var extracted = await S.extractTicketText(file, onProgress);
+    return S.parseTicketText(extracted.text, extracted.confidence);
   };
 })(window.SAVELY = window.SAVELY || {});
 
@@ -5519,13 +5656,13 @@
   S.scheduleSync = function (delay) {
     if (!S.serverSession || !S.serverSession.token) return;
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(function () { S.syncNow({ silent: true }).catch(function () {}); }, typeof delay === 'number' ? delay : 700);
+    syncTimer = setTimeout(function () { S.syncNow({ silent: true }).catch(function () {}); }, typeof delay === 'number' ? delay : 120);
   };
   var originalSave = S.save;
   S.save = function () {
     if (!applyingRemote && S.state) S.state.updatedAt = Date.now();
     var ok = originalSave.apply(S, arguments);
-    if (ok && !applyingRemote && S.serverSession && S.serverSession.token) S.scheduleSync(700);
+    if (ok) { S.lastLocalSaveAt = Date.now(); if (!applyingRemote && S.serverSession && S.serverSession.token) S.scheduleSync(120); if (S.state && S.state.settings && S.state.settings.browserNotifs && typeof S.registerPushIfEnabled === 'function') { try { S.registerPushIfEnabled(); } catch (e) {} } }
     return ok;
   };
   if (!S._fullSyncBootHooked) {
@@ -6080,3 +6217,157 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(resetIdle, 200); }); else setTimeout(resetIdle, 200);
 })(window.SAVELY = window.SAVELY || {});
 
+
+/* SAVELY 4.6 — notifications push sécurisées et rappels avant paiement */
+(function (S) {
+  'use strict';
+  S.APP_VERSION = '4.6.0';
+  var pushPromise = null;
+  var keyPromise = null;
+  var lastRegisterTry = 0;
+
+  S.b64UrlToUint8Array = function (value) {
+    var s = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var bin = atob(s);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  };
+
+  S.pushAvailable = function () {
+    return !!(S.serverSession && S.serverSession.token && typeof S.VERIFY_ENDPOINT === 'string' && /^https:\/\//.test(S.VERIFY_ENDPOINT) && ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window));
+  };
+
+  function serviceWorkerReady() {
+    if (!('serviceWorker' in navigator)) return Promise.reject(new Error('Service worker indisponible.'));
+    return Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise(function (_, reject) { setTimeout(function () { reject(new Error('Service worker indisponible sur cet appareil.')); }, 3000); })
+    ]);
+  }
+
+  S.postPushApi = async function (path, payload) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (S.serverSession && S.serverSession.token) headers.Authorization = 'Bearer ' + S.serverSession.token;
+    var res = await fetch(S.VERIFY_ENDPOINT + path, { method: 'POST', headers: headers, body: JSON.stringify(payload || {}) });
+    var data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data || !data.ok) {
+      var err = new Error((data && data.message) || 'Service de notifications indisponible.');
+      err.code = data && data.error || 'push_error';
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  };
+
+  S.getPushKey = function () {
+    if (keyPromise) return keyPromise;
+    keyPromise = S.postPushApi('/push/key', {}).then(function (d) {
+      if (!d.key) throw new Error('Clé de notification absente.');
+      return d.key;
+    }).catch(function (e) { keyPromise = null; throw e; });
+    return keyPromise;
+  };
+
+  S.subscribePush = async function (opts) {
+    opts = opts || {};
+    if (!S.pushAvailable()) throw new Error('Connecte ton compte Google et utilise un navigateur compatible pour le push.');
+    if (!('Notification' in window) || Notification.permission !== 'granted') throw new Error('Autorisation de notifications requise.');
+    if (pushPromise) return pushPromise;
+    pushPromise = (async function () {
+      try {
+        var reg = await serviceWorkerReady();
+        var key = await S.getPushKey();
+        var keyBytes = S.b64UrlToUint8Array(key);
+        var sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          try {
+            sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes });
+          } catch (firstErr) {
+            var old = await reg.pushManager.getSubscription().catch(function () { return null; });
+            if (old) { try { await old.unsubscribe(); } catch (eOld) {} }
+            sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes });
+          }
+        }
+        var tz = 'Europe/Paris';
+        try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz; } catch (eTz) {}
+        var saved = await S.postPushApi('/push/subscribe', { subscription: sub.toJSON(), tz: tz });
+        S.pushSubscribed = true;
+        return { subscription: sub, count: Number(saved.count) || 1 };
+      } finally {
+        pushPromise = null;
+      }
+    })();
+    return pushPromise;
+  };
+
+  S.unsubscribePush = async function (opts) {
+    opts = opts || {};
+    S.pushSubscribed = false;
+    try {
+      if (!('serviceWorker' in navigator)) return;
+      var reg = await Promise.race([navigator.serviceWorker.ready, new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 1200); })]);
+      if (!reg || !reg.pushManager) return;
+      var sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        var endpoint = sub.endpoint;
+        try { await S.postPushApi('/push/unsubscribe', { endpoint: endpoint }); } catch (e1) {}
+        try { await sub.unsubscribe(); } catch (e2) {}
+      } else if (S.serverSession && S.serverSession.token) {
+        try { await S.postPushApi('/push/unsubscribe', {}); } catch (e3) {}
+      }
+    } catch (e) {}
+  };
+
+  S.registerPushIfEnabled = function () {
+    try {
+      if (!S.state || !S.state.settings || !S.state.settings.browserNotifs) return;
+      if (!S.pushAvailable() || Notification.permission !== 'granted') return;
+      var now = Date.now();
+      if (now - lastRegisterTry < 60000) return;
+      lastRegisterTry = now;
+      S.subscribePush({ silent: true }).then(function () { try { if (document.getElementById('view')) S.refresh(); } catch (e) {} }).catch(function () {});
+    } catch (e) {}
+  };
+
+  S.sendPushTest = async function () {
+    try {
+      var r = await S.postPushApi('/push/test', {});
+      S.toast('Notification push de test envoyée (' + (Number(r.sent) || 1) + ').');
+      return true;
+    } catch (e) {
+      S.toast((e && e.message) || 'Test push impossible.', 'error');
+      return false;
+    }
+  };
+
+  S.notifyPaymentRemindersNow = function () {
+    var today = S.todayISO();
+    var limit = Number(S.state.settings.reminderDays);
+    if (!isFinite(limit)) limit = 7;
+    var due = [];
+    (S.state.subscriptions || []).forEach(function (sub) {
+      if (!sub || sub.status !== 'active' || !S.parseISO(sub.nextDate)) return;
+      var d = S.diffDays(today, sub.nextDate);
+      if (d !== null && d <= limit) due.push({ sub: sub, d: d });
+    });
+    due.sort(function (a, b) { return a.d - b.d; });
+    due.slice(0, 3).forEach(function (x) {
+      var when = x.d === 0 ? 'aujourd’hui' : (x.d === 1 ? 'demain' : (x.d > 1 ? 'dans ' + x.d + ' jours' : 'en retard'));
+      S.deviceNotify({ title: 'Paiement à venir : ' + x.sub.name, body: S.money(x.sub.amount) + ' sera prélevé ' + when + ' (' + S.fmtDate(x.sub.nextDate) + ').', key: 'pay:' + x.sub.id + ':' + x.sub.nextDate });
+    });
+    return due.length;
+  };
+
+  if (!S._pushBootHooked) {
+    S._pushBootHooked = true;
+    setTimeout(function () { S.registerPushIfEnabled(); }, 1600);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) S.registerPushIfEnabled(); });
+    window.addEventListener('online', function () { S.registerPushIfEnabled(); });
+    if ('serviceWorker' in navigator) {
+      try { navigator.serviceWorker.addEventListener('message', function (ev) { if (ev.data && ev.data.type === 'savely-push-resubscribe') setTimeout(function () { lastRegisterTry = 0; S.registerPushIfEnabled(); }, 200); }); } catch (e) {}
+    }
+  }
+})(window.SAVELY = window.SAVELY || {});

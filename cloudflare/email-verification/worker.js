@@ -53,7 +53,7 @@ function corsHeaders(origin, env) {
   if (ok) {
     headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS';
-    headers['Access-Control-Allow-Headers'] = 'Content-Type';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization';
     headers['Access-Control-Max-Age'] = '86400';
   }
   return { headers: headers, allowed: ok };
@@ -568,6 +568,238 @@ function accountRole(env, email) {
   return admin && normEmail(email) === admin ? 'admin' : 'user';
 }
 
+/* ---------- SAVELY 1.8 : notifications push sécurisées avant paiement ---------- */
+const PUSH_MAX_SUBS = 5;
+function validPushEndpoint(value) {
+  const s = String(value || '');
+  if (s.length < 25 || s.length > 1200) return false;
+  let u;
+  try { u = new URL(s); } catch (e) { return false; }
+  if (u.protocol !== 'https:') return false;
+  const h = u.hostname.toLowerCase();
+  return h === 'fcm.googleapis.com' || h === 'updates.push.services.mozilla.com' || h === 'web.push.apple.com' || /\.push\.apple\.com$/.test(h) || /\.notify\.windows\.com$/.test(h);
+}
+function cleanPushSub(sub) {
+  if (!sub || typeof sub !== 'object') return null;
+  const endpoint = String(sub.endpoint || '').trim();
+  if (!validPushEndpoint(endpoint)) return null;
+  const keys = (sub.keys && typeof sub.keys === 'object') ? sub.keys : {};
+  const p256dh = String(sub.p256dh || keys.p256dh || '').trim();
+  const auth = String(sub.auth || keys.auth || '').trim();
+  if (p256dh.length < 60 || p256dh.length > 200 || auth.length < 16 || auth.length > 100) return null;
+  try { if (base64UrlBytes(p256dh).length !== 65 || base64UrlBytes(auth).length < 16) return null; } catch (e) { return null; }
+  return { endpoint: endpoint, p256dh: p256dh, auth: auth, addedAt: Date.now() };
+}
+async function hkdfBits(ikm, salt, info, bits) {
+  const base = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  const out = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: salt, info: info }, base, bits);
+  return new Uint8Array(out);
+}
+async function encryptWebPush(payloadText, uaPublicRaw, authSecretRaw) {
+  const asKeys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const asPublicRaw = new Uint8Array(await crypto.subtle.exportKey('raw', asKeys.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPublicRaw, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, asKeys.privateKey, 256));
+  const prefix = new TextEncoder().encode('WebPush: info');
+  const info = new Uint8Array(prefix.length + 1 + 65 + 65);
+  info.set(prefix, 0);
+  info[prefix.length] = 0;
+  info.set(uaPublicRaw, prefix.length + 1);
+  info.set(asPublicRaw, prefix.length + 1 + 65);
+  const ikm = await hkdfBits(ecdh, authSecretRaw, info, 256);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdfBits(ikm, salt, new TextEncoder().encode('Content-Encoding: aes128gcm' + String.fromCharCode(0)), 128);
+  const nonce = await hkdfBits(ikm, salt, new TextEncoder().encode('Content-Encoding: nonce' + String.fromCharCode(0)), 96);
+  const aesKey = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const raw = new TextEncoder().encode(payloadText);
+  const plain = new Uint8Array(raw.length + 1);
+  plain.set(raw, 0);
+  plain[raw.length] = 2;
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, tagLength: 128 }, aesKey, plain));
+  const header = new Uint8Array(16 + 4 + 1 + 65);
+  header.set(salt, 0);
+  new DataView(header.buffer).setUint32(16, 4096, false);
+  header[20] = 65;
+  header.set(asPublicRaw, 21);
+  const body = new Uint8Array(header.length + cipher.length);
+  body.set(header, 0);
+  body.set(cipher, header.length);
+  return body;
+}
+async function vapidAuthHeader(env, endpoint) {
+  const priv = env && env.VAPID_PRIVATE_KEY;
+  const pub = env && env.VAPID_PUBLIC_KEY;
+  if (!priv || !pub) return null;
+  let jwk = priv;
+  try { if (typeof priv === 'string') jwk = JSON.parse(priv); } catch (e) { return null; }
+  if (!jwk || jwk.kty !== 'EC' || !jwk.d) return null;
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const header = b64urlText(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
+  const payload = b64urlText(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: String(env.VAPID_SUBJECT || 'mailto:lefou91310@gmail.com') }));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(header + '.' + payload)));
+  return 'vapid t=' + header + '.' + payload + '.' + b64url(sig) + ', k=' + String(pub).trim();
+}
+async function sendPushToSub(env, sub, payload) {
+  try {
+    if (!sub || !validPushEndpoint(sub.endpoint)) return { ok: false, gone: false, error: 'invalid_subscription' };
+    const uaPublic = base64UrlBytes(sub.p256dh);
+    const authSecret = base64UrlBytes(sub.auth).slice(0, 16);
+    const auth = await vapidAuthHeader(env, sub.endpoint);
+    if (!auth) return { ok: false, gone: false, error: 'not_configured' };
+    const body = await encryptWebPush(JSON.stringify(payload || {}), uaPublic, authSecret);
+    const res = await fetch(sub.endpoint, {
+      method: 'POST',
+      headers: {
+        'Authorization': auth,
+        'Content-Encoding': 'aes128gcm',
+        'Content-Type': 'application/octet-stream',
+        'TTL': '86400',
+        'Urgency': 'high'
+      },
+      body: body
+    });
+    return { ok: !!res.ok, status: res.status, gone: res.status === 404 || res.status === 410 };
+  } catch (e) {
+    return { ok: false, gone: false, error: 'push_failed' };
+  }
+}
+function isoDayNumber(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return Math.round(Date.UTC(y, mo - 1, d) / 86400000);
+}
+function localDayString(tz, date) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date || new Date());
+    const o = {};
+    for (let i = 0; i < parts.length; i++) o[parts[i].type] = parts[i].value;
+    if (o.year && o.month && o.day) return o.year + '-' + o.month + '-' + o.day;
+  } catch (e) {}
+  return (date || new Date()).toISOString().slice(0, 10);
+}
+function frDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  return m ? m[3] + '/' + m[2] + '/' + m[1] : String(iso || '');
+}
+function moneyFr(amount, currency) {
+  const n = Number(amount) || 0;
+  try { return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: currency || 'EUR', maximumFractionDigits: 2 }).format(n); }
+  catch (e) { return n.toFixed(2).replace('.', ',') + ' €'; }
+}
+function paymentReminderItems(state, now, tz, appUrl) {
+  state = state || {};
+  let limit = 7;
+  const rd = state.settings && state.settings.reminderDays;
+  if (rd !== undefined && rd !== null && isFinite(Number(rd))) limit = Math.max(0, Math.min(60, Math.round(Number(rd))));
+  const today = localDayString(tz, new Date(now || Date.now()));
+  const tNum = isoDayNumber(today);
+  if (tNum === null) return [];
+  const cur = (state.profile && state.profile.currency) || 'EUR';
+  const base = String(appUrl || 'https://dev-app91.github.io/savely/').replace(/\/?$/, '/');
+  const subs = Array.isArray(state.subscriptions) ? state.subscriptions : [];
+  const items = [];
+  for (let i = 0; i < subs.length; i++) {
+    const sub = subs[i] || {};
+    if (sub.status !== 'active') continue;
+    const dNum = isoDayNumber(sub.nextDate);
+    if (dNum === null) continue;
+    const days = dNum - tNum;
+    const id = String(sub.id || '');
+    const name = String(sub.name || 'Abonnement').slice(0, 80);
+    const url = base + 'abonnements.html?open=' + encodeURIComponent(id);
+    if (days < 0 && days >= -7) {
+      items.push({ key: 'late:' + id + ':' + sub.nextDate, days: days, title: 'Paiement en retard : ' + name, body: 'L’échéance était prévue le ' + frDate(sub.nextDate) + '. Marque-le comme payé s’il est déjà prélevé.', url: url });
+    } else if (days >= 0 && days <= limit) {
+      const when = days === 0 ? 'aujourd’hui' : (days === 1 ? 'demain' : 'dans ' + days + ' jours');
+      items.push({ key: 'pay:' + id + ':' + sub.nextDate, days: days, title: 'Paiement à venir : ' + name, body: moneyFr(sub.amount, cur) + ' sera prélevé ' + when + ' (' + frDate(sub.nextDate) + ').', url: url });
+    }
+  }
+  items.sort(function (a, b) { return a.days - b.days; });
+  return items.slice(0, 3);
+}
+async function addPushIndex(env, owner) {
+  const rec = await kvGetJson(env.OTP_KV, 'push:index');
+  const owners = (rec && Array.isArray(rec.owners)) ? rec.owners.slice(0) : [];
+  if (owners.indexOf(owner) < 0 && owners.length < 5000) owners.push(owner);
+  const cursor = (rec && Number(rec.cursor)) || 0;
+  await env.OTP_KV.put('push:index', JSON.stringify({ owners: owners, cursor: cursor }));
+}
+async function removePushIndex(env, owner) {
+  const rec = await kvGetJson(env.OTP_KV, 'push:index');
+  const owners = (rec && Array.isArray(rec.owners)) ? rec.owners.filter(function (x) { return x !== owner; }) : [];
+  await env.OTP_KV.put('push:index', JSON.stringify({ owners: owners, cursor: 0 }));
+}
+async function runPushForOwner(env, owner, opts) {
+  opts = opts || {};
+  if (!env || !env.VAPID_PRIVATE_KEY || !env.VAPID_PUBLIC_KEY) return { ok: false, error: 'not_configured' };
+  const rec = await kvGetJson(env.OTP_KV, 'push:acct:' + owner);
+  if (!rec || !Array.isArray(rec.subs) || !rec.subs.length) return { ok: true, sent: 0 };
+  if (opts.immediate) {
+    const th = await env.OTP_KV.get('push:throttle:' + owner);
+    if (th && Date.now() - Number(th) < 120000) return { ok: true, sent: 0, throttled: true };
+    await env.OTP_KV.put('push:throttle:' + owner, String(Date.now()), { expirationTtl: 120 });
+  }
+  const stateRec = await kvGetJson(env.OTP_KV, 'state:' + owner);
+  if (!stateRec || !stateRec.state) return { ok: true, sent: 0 };
+  const tz = rec.tz || 'Europe/Paris';
+  if (!opts.immediate) {
+    let hour = 9;
+    try { hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hour12: false }).format(new Date())); } catch (e) {}
+    if (hour < 8 || hour >= 21) return { ok: true, sent: 0, quiet: true };
+  }
+  const items = paymentReminderItems(stateRec.state, Date.now(), tz, env.APP_URL || 'https://dev-app91.github.io/savely/');
+  if (!items.length) return { ok: true, sent: 0 };
+  const sentRec = await kvGetJson(env.OTP_KV, 'push:sent:' + owner);
+  const done = (sentRec && sentRec.done && typeof sentRec.done === 'object') ? sentRec.done : {};
+  const now = Date.now();
+  const cutoff = now - 120 * 86400000;
+  Object.keys(done).forEach(function (k) { if (Number(done[k]) < cutoff) delete done[k]; });
+  let sent = 0, failed = 0;
+  const gone = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    for (let j = 0; j < rec.subs.length; j++) {
+      const sub = rec.subs[j];
+      if (!sub || !validPushEndpoint(sub.endpoint)) continue;
+      const eid = (await sha256Hex(sub.endpoint)).slice(0, 16);
+      const dk = item.key + '|' + eid;
+      if (done[dk]) continue;
+      const r = await sendPushToSub(env, sub, { title: item.title, body: item.body, url: item.url, key: item.key, tag: item.key });
+      if (r.ok) { done[dk] = now; sent++; }
+      else { failed++; if (r.gone) gone.push(sub.endpoint); }
+    }
+  }
+  if (sent > 0) {
+    const keys = Object.keys(done);
+    if (keys.length > 240) { keys.sort(function (a, b) { return Number(done[b]) - Number(done[a]); }); keys.slice(240).forEach(function (k) { delete done[k]; }); }
+    await env.OTP_KV.put('push:sent:' + owner, JSON.stringify({ done: done }));
+  }
+  if (gone.length) {
+    rec.subs = rec.subs.filter(function (x) { return gone.indexOf(x.endpoint) < 0; });
+    await env.OTP_KV.put('push:acct:' + owner, JSON.stringify(rec));
+    if (!rec.subs.length) await removePushIndex(env, owner);
+  }
+  return { ok: true, sent: sent, failed: failed };
+}
+async function runScheduledPushes(env) {
+  if (!env || !env.VAPID_PRIVATE_KEY || !env.VAPID_PUBLIC_KEY) return;
+  const rec = await kvGetJson(env.OTP_KV, 'push:index');
+  const owners = (rec && Array.isArray(rec.owners)) ? rec.owners : [];
+  if (!owners.length) return;
+  const start = (Number(rec.cursor) || 0) % owners.length;
+  const batch = Math.min(25, owners.length);
+  for (let i = 0; i < batch; i++) {
+    const owner = owners[(start + i) % owners.length];
+    if (!owner) continue;
+    try { await runPushForOwner(env, owner, { immediate: false }); } catch (e) {}
+  }
+  await env.OTP_KV.put('push:index', JSON.stringify({ owners: owners, cursor: (start + batch) % owners.length }));
+}
+
+export const __pushTest = { encryptWebPush: encryptWebPush, vapidAuthHeader: vapidAuthHeader, paymentReminderItems: paymentReminderItems, runPushForOwner: runPushForOwner, runScheduledPushes: runScheduledPushes, cleanPushSub: cleanPushSub, validPushEndpoint: validPushEndpoint };
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -580,7 +812,7 @@ export default {
     }
 
     if (url.pathname === '/health' && request.method === 'GET') {
-      return jsonResponse({ ok: true, service: 'savely-email-verification', version: '1.7.0' }, 200, headers);
+      return jsonResponse({ ok: true, service: 'savely-email-verification', version: '1.8.0' }, 200, headers);
     }
 
     if (!origin || !cors.allowed) {
@@ -713,9 +945,74 @@ export default {
         const payload = JSON.stringify({ state: state, updatedAt: now, owner: owner });
         if (payload.length > SYNC_STATE_MAX_BYTES) return fail('sync_too_large', 'Tes données sont trop volumineuses à synchroniser.', 413, headers);
         await env.OTP_KV.put(key, payload);
+        if (env.VAPID_PRIVATE_KEY && env.VAPID_PUBLIC_KEY) {
+          try { ctx.waitUntil(runPushForOwner(env, owner, { immediate: true }).catch(function () {})); } catch (e) {}
+        }
         return jsonResponse({ ok: true, updatedAt: now }, 200, headers);
       }
       return fail('invalid_action', 'Action de synchronisation inconnue.', 400, headers);
+    }
+
+    /* ---------- Notifications push sécurisées (1.8) ---------- */
+    if (url.pathname === '/push/key') {
+      const key = String(env.VAPID_PUBLIC_KEY || '').trim();
+      if (!key || !env.VAPID_PRIVATE_KEY) return fail('push_not_configured', 'Les notifications push ne sont pas configurées sur le serveur.', 503, headers);
+      return jsonResponse({ ok: true, key: key }, 200, headers);
+    }
+
+    if (url.pathname === '/push/subscribe') {
+      const sess = await sessionFromRequest(env, request);
+      if (!sess) return fail('unauthorized', 'Connecte-toi avec ton compte serveur pour recevoir les rappels.', 401, headers);
+      const owner = await sha256Hex(normEmail(sess.email));
+      const body = await readJsonBody(request, 8000);
+      if (!body) return fail('invalid_json', 'Demande d’abonnement invalide.', 400, headers);
+      const sub = cleanPushSub(body.subscription);
+      if (!sub) return fail('invalid_subscription', 'Abonnement de notification invalide.', 400, headers);
+      const tzRaw = String(body.tz || 'Europe/Paris');
+      const tz = /^[A-Za-z0-9_+\-\/]{1,64}$/.test(tzRaw) ? tzRaw : 'Europe/Paris';
+      let rec = await kvGetJson(env.OTP_KV, 'push:acct:' + owner);
+      if (!rec || !Array.isArray(rec.subs)) rec = { subs: [] };
+      rec.subs = rec.subs.filter(function (x) { return x && x.endpoint !== sub.endpoint; });
+      rec.subs.push(sub);
+      if (rec.subs.length > PUSH_MAX_SUBS) rec.subs = rec.subs.slice(rec.subs.length - PUSH_MAX_SUBS);
+      rec.tz = tz;
+      rec.updatedAt = Date.now();
+      await env.OTP_KV.put('push:acct:' + owner, JSON.stringify(rec));
+      await addPushIndex(env, owner);
+      return jsonResponse({ ok: true, count: rec.subs.length }, 200, headers);
+    }
+
+    if (url.pathname === '/push/unsubscribe') {
+      const sess = await sessionFromRequest(env, request);
+      if (!sess) return fail('unauthorized', 'Session serveur requise.', 401, headers);
+      const owner = await sha256Hex(normEmail(sess.email));
+      const body = await readJsonBody(request, 4000);
+      if (!body) return fail('invalid_json', 'Requête invalide.', 400, headers);
+      const endpoint = body.endpoint ? String(body.endpoint).trim() : '';
+      let rec = await kvGetJson(env.OTP_KV, 'push:acct:' + owner);
+      if (!rec || !Array.isArray(rec.subs)) rec = { subs: [] };
+      rec.subs = endpoint ? rec.subs.filter(function (x) { return x && x.endpoint !== endpoint; }) : [];
+      rec.updatedAt = Date.now();
+      if (rec.subs.length) await env.OTP_KV.put('push:acct:' + owner, JSON.stringify(rec));
+      else { await kvDelete(env.OTP_KV, 'push:acct:' + owner); await removePushIndex(env, owner); }
+      return jsonResponse({ ok: true, count: rec.subs.length }, 200, headers);
+    }
+
+    if (url.pathname === '/push/test') {
+      const sess = await sessionFromRequest(env, request);
+      if (!sess) return fail('unauthorized', 'Session serveur requise.', 401, headers);
+      if (!env.VAPID_PRIVATE_KEY || !env.VAPID_PUBLIC_KEY) return fail('push_not_configured', 'Notifications push non configurées sur le serveur.', 503, headers);
+      const owner = await sha256Hex(normEmail(sess.email));
+      const rec = await kvGetJson(env.OTP_KV, 'push:acct:' + owner);
+      if (!rec || !Array.isArray(rec.subs) || !rec.subs.length) return fail('no_subscription', 'Active d’abord les notifications sur cet appareil.', 400, headers);
+      const base = String(env.APP_URL || 'https://dev-app91.github.io/savely/').replace(/\/?$/, '/');
+      let sent = 0;
+      for (let i = 0; i < rec.subs.length; i++) {
+        const r = await sendPushToSub(env, rec.subs[i], { title: 'Test SAVELY', body: 'Les notifications push sécurisées fonctionnent : tu seras prévenu avant chaque paiement.', url: base + 'notifications.html', key: 'test:' + Date.now(), tag: 'savely-test' });
+        if (r.ok) sent++;
+      }
+      if (!sent) return fail('push_failed', 'Le service de notifications n’a pas accepté le message. Réessaie plus tard.', 502, headers);
+      return jsonResponse({ ok: true, sent: sent }, 200, headers);
     }
 
     if (url.pathname === '/sync/subscriptions') {
@@ -922,5 +1219,8 @@ export default {
     }
 
     return fail('not_found', 'Route inconnue.', 404, headers);
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runScheduledPushes(env).catch(function (e) { console.error('SAVELY push scheduled', e && e.message); }));
   }
 };

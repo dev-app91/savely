@@ -15,6 +15,9 @@ id = "107a184725da4430989a5d3d709dae57"
 name = "OTP_DO"
 class_name = "OtpGate"
 
+[[ai]]
+binding = "AI"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["OtpGate"]
@@ -25,8 +28,15 @@ EMAILJS_SERVICE_ID = "service_qm0hgbm"
 EMAILJS_TEMPLATE_ID = "template_yi2w58i"
 EMAILJS_PUBLIC_KEY = "A0T2u6a5GQxQhLbE5"
 MAX_GLOBAL_PER_DAY = "300"
+ADMIN_EMAIL = "lefou91310@gmail.com"
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+GOOGLE_CLIENT_ID = "106553956966-i7gqsjc5s69joust7eb0u2j0c313devh.apps.googleusercontent.com"
+VAPID_PUBLIC_KEY = "BHnmkYhJu1diJP2B578vvbgEdqA-1lS3m6LqHyY_yHpd5KpPifYcD1OFxJ92_lLi2Igf7_L-e5K6NBJ8F5ZZQ64"
+VAPID_SUBJECT = "mailto:lefou91310@gmail.com"
+APP_URL = "https://dev-app91.github.io/savely/"
 
 # Secrets à définir avec wrangler secret put (jamais dans ce fichier) :
 #   OTP_PEPPER
 #   EMAILJS_PRIVATE_KEY
 #   TURNSTILE_SECRET_KEY
+#   VAPID_PRIVATE_KEY (générée et stockée uniquement comme secret Cloudflare)

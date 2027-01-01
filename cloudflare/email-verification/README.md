@@ -49,3 +49,14 @@ node worker.test.mjs
 ```
 
 Les tests couvrent l’envoi, le contenu EmailJS, Turnstile (jeton manquant, invalide, valide), le refus des liens dans le prénom, le cooldown, les 5 essais, l’expiration, l’échec d’envoi, les essais simultanés sérialisés par le Durable Object, le quota par adresse, le plafond global quotidien et la signature des jetons.
+
+
+## Synchronisation complète et notifications push (SAVELY 4.6 / Worker 1.8)
+
+- `POST /sync/state` : chargement et enregistrement complet de l’état SAVELY (abonnements, achats, documents, garanties, retours, promotions, notifications, préférences) avec contrôle de version optimiste (HTTP 409 en cas de conflit). Taille maximale 900 Ko.
+- `POST /push/key` : renvoie la clé publique VAPID utilisée par le navigateur pour s’abonner au service push.
+- `POST /push/subscribe` et `POST /push/unsubscribe` : enregistrent ou retirent un abonnement push **après vérification de la session serveur**. Seuls les endpoints HTTPS des services push officiels (FCM, Mozilla, Apple, Windows) sont acceptés ; cinq appareils maximum par compte.
+- `POST /push/test` : envoie une notification push de test chiffrée à l’appareil abonné.
+- Le Worker envoie automatiquement un rappel **avant chaque paiement** (fenêtre `reminderDays`, 7 jours par défaut) dès qu’une sauvegarde arrive, puis toutes les heures via le déclencheur planifié Cloudflare (8 h–21 h dans le fuseau de l’utilisateur). Les messages sont chiffrés en AES-128-GCM (RFC 8291) et signés VAPID ES256.
+- Variables publiques : `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`, `APP_URL`. Secret obligatoire : `VAPID_PRIVATE_KEY` (à créer avec `wrangler secret put VAPID_PRIVATE_KEY`, jamais dans le dépôt).
+- Déclencheur horaire à configurer dans Cloudflare : `0 * * * *`.
