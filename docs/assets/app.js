@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '3.7.0';
+  S.APP_VERSION = '3.7.1';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -5025,11 +5025,12 @@
         '<div class="field" style="margin-top:8px"><label for="mailScanText">Ou colle le texte de l’e-mail</label><textarea id="mailScanText" class="input" rows="3" placeholder="Objet : Votre facture ... Montant : 19,99 € ..." style="min-height:76px"></textarea></div>' +
         '<div class="action-row" style="margin-top:9px"><button type="button" id="mailScanBtn" class="btn btn-primary btn-sm">' + S.icon('search', 15) + ' Analyser le texte</button><button type="button" id="gmailConnectBtn" class="btn btn-soft btn-sm">' + S.icon('mail', 15) + ' Lire ma boîte Gmail</button></div><div id="gmStatus" class="small muted" style="margin-top:8px">Gmail : connexion avec ton autorisation Google (lecture seule). Apple/iCloud : Apple n’autorise pas un site à lire iCloud Mail ; sur iPhone, copie l’e-mail ou importe le fichier .eml ci-dessus.</div><div id="mailScanResults" class="small" style="margin-top:10px"></div></section>';
       if (acc && acc.role === 'admin') {
-        html += '<section class="panel" aria-label="Administration des comptes" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('shield', 18) + ' Administration des comptes serveur</div></div><div id="adminStats" class="small muted" style="margin-bottom:10px"></div><button type="button" id="adminLoad" class="btn btn-soft btn-sm">Afficher les comptes</button><div id="adminUsers" class="small" style="margin-top:10px"></div></section>';
+        html += '<section class="panel" id="adminSection" aria-label="Administration des comptes" style="margin-top:14px"><div class="panel-head"><div class="panel-title">' + S.icon('shield', 18) + ' Administration des comptes serveur</div></div><div id="adminStats" class="small muted" style="margin-bottom:10px"></div><button type="button" id="adminLoad" class="btn btn-soft btn-sm">Afficher les comptes</button><div id="adminUsers" class="small" style="margin-top:10px"></div></section>';
       }
       return html;
     },
     mount: function (view) {
+      if (S.googleConfigured && S.googleConfigured() && S.loadGoogleIdentity) { try { S.loadGoogleIdentity().catch(function () {}); } catch (e) {} }
       var form = view.querySelector('#aiForm'); var input = view.querySelector('#aiInput'); var box = view.querySelector('#aiMessages'); var send = view.querySelector('#aiSend'); var clear = view.querySelector('#aiClear');
       if (!form || !box) return;
       var history = [];
@@ -5119,7 +5120,7 @@
           var msg = list.messages[i]; var mr = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/' + msg.id + '?format=full', { headers: h }); if (!mr.ok) continue; var md = await mr.json();
           var headers = (md.payload && md.payload.headers) || []; var getH = function (name) { var f = headers.filter(function (x) { return String(x.name).toLowerCase() === name.toLowerCase(); })[0]; return f ? f.value : ''; };
           var body = '';
-          function walk(part) { if (!part) return; if (part.mimeType === 'text/plain' && part.body && part.body.data) { try { var b64 = part.body.data.replace(/-/g, '+').replace(/_/g, '/'); body += '\n' + decodeURIComponent(escape(atob(b64))); } catch (e) {} } (part.parts || []).forEach(walk); }
+          function walk(part) { if (!part) return; if (part.mimeType === 'text/plain' && part.body && part.body.data) { try { var b64 = part.body.data.replace(/-/g, '+').replace(/_/g, '/'); while (b64.length % 4) b64 += '='; var bin = atob(b64); var arr = new Uint8Array(bin.length); for (var bi = 0; bi < bin.length; bi++) arr[bi] = bin.charCodeAt(bi); body += '\n' + new TextDecoder().decode(arr); } catch (e) {} } (part.parts || []).forEach(walk); }
           walk(md.payload);
           var text = 'De: ' + getH('From') + '\nObjet: ' + getH('Subject') + '\nDate: ' + getH('Date') + '\n\n' + (body || md.snippet || '');
           var cands = S.parseInvoiceEmail(text); cands.forEach(function (c) { c.note = 'Facture Gmail — à vérifier avant validation'; out.push(c); });
