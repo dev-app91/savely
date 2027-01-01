@@ -2,7 +2,7 @@
 (function (S) {
   'use strict';
 
-  S.APP_VERSION = '4.2.0';
+  S.APP_VERSION = '4.3.0';
   S.STORAGE_KEY = 'savely:v2';
   S.OLD_SUBS_KEY = 'savely_subs_v1';
   S.OLD_PURCHASES_KEY = 'savely_purchases_v1';
@@ -2476,18 +2476,18 @@
     });
     S.state.warranties.forEach(function (w) {
       var st = S.warrantyStatus(w);
-      if (st.key === 'soon') alerts.push({ href: 'garanties.html?tab=warranties&open=' + encodeURIComponent(w.id), icon: 'shield', cls: 'ico-amber', title: 'Garantie bientôt expirée : ' + w.product, text: 'Fin estimée ' + S.relativeDay(st.end) + ', le ' + S.fmtDate(st.end) + '.' });
+      if (st.key === 'soon') alerts.push({ href: 'garanties.html?tab=warranties&open=' + encodeURIComponent(w.id), icon: 'shield', cls: 'ico-emerald', title: 'Garantie bientôt expirée : ' + w.product, text: 'Fin estimée ' + S.relativeDay(st.end) + ', le ' + S.fmtDate(st.end) + '.' });
     });
     S.state.returns.forEach(function (r) {
       var st = S.returnStatus(r);
-      if (st.key === 'soon') alerts.push({ href: 'garanties.html?tab=returns&open=' + encodeURIComponent(r.id), icon: 'rotate-ccw', cls: 'ico-pink', title: 'Retour à faire : ' + r.product, text: 'Date limite ' + S.relativeDay(st.end) + ', le ' + S.fmtDate(st.end) + '.' });
+      if (st.key === 'soon') alerts.push({ href: 'garanties.html?tab=returns&open=' + encodeURIComponent(r.id), icon: 'rotate-ccw', cls: 'ico-emerald', title: 'Retour à faire : ' + r.product, text: 'Date limite ' + S.relativeDay(st.end) + ', le ' + S.fmtDate(st.end) + '.' });
     });
     S.state.promos.forEach(function (p) {
       var st = S.promoStatus(p);
       if (st.key === 'soon') alerts.push({ href: 'promotions.html?open=' + encodeURIComponent(p.id), icon: 'badge-percent', cls: 'ico-emerald', title: 'Offre qui expire : ' + p.title, text: 'Se termine ' + S.relativeDay(p.expires) + ', le ' + S.fmtDate(p.expires) + '.' });
     });
     S.state.notifications.filter(function (n) { return !n.read && n.type === 'document'; }).slice(0, 2).forEach(function (n) {
-      alerts.push({ href: 'notifications.html', icon: 'receipt', cls: 'ico-blue', title: n.title, text: n.body });
+      alerts.push({ href: 'notifications.html', icon: 'receipt', cls: 'ico-emerald', title: n.title, text: n.body });
     });
     return alerts;
   }
@@ -2501,8 +2501,8 @@
     var rows = Object.keys(map).map(function (k) { return { label: k, value: map[k] }; }).sort(function (a, b) { return b.value - a.value; });
     if (!rows.length) return '';
     var max = rows[0].value || 1;
-    return '<div class="bars">' + rows.slice(0, 6).map(function (r, i) {
-      return '<div class="bar-row"><div class="bar-top"><span>' + S.esc(r.label) + '</span><span>' + S.money(r.value) + ' / mois</span></div><div class="bar-track"><div class="bar-fill c' + ((i % 5) + 1) + '" style="width:' + Math.max(4, Math.round((r.value / max) * 100)) + '%"></div></div></div>';
+    return '<div class="bars">' + rows.slice(0, 6).map(function (r) {
+      return '<div class="bar-row"><div class="bar-top"><span>' + S.esc(r.label) + '</span><span>' + S.money(r.value) + ' / mois</span></div><div class="bar-track"><div class="bar-fill" style="width:' + Math.max(4, Math.round((r.value / max) * 100)) + '%"></div></div></div>';
     }).join('') + '</div>';
   }
 
@@ -2513,7 +2513,6 @@
       var yearly = S.totalYearly();
       var active = S.activeSubs();
       var upcoming = S.nextPayments(4);
-      var overdue = S.overdueSubs();
       var next = upcoming.length ? upcoming[0] : null;
       var alerts = buildAlerts();
       var suggestions = S.computeSuggestions().slice(0, 4);
@@ -2524,68 +2523,108 @@
       dateLong = dateLong.charAt(0).toUpperCase() + dateLong.slice(1);
       var recentPurchases = st.purchases.slice().sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); }).slice(0, 3);
       var bars = barsHTML();
+      var isEmpty = !st.subscriptions.length && !st.purchases.length && !st.documents.length && !st.warranties.length && !st.returns.length && !st.promos.length;
+      var isAdmin = !!(S.serverSession && S.serverSession.account && S.serverSession.account.role === 'admin');
+      var reminderDays = Number(st.settings.reminderDays || 7);
+      function quietBar() {
+        return '<nav class="home-quiet-bar" aria-label="Outils complémentaires">' +
+          '<button type="button" class="home-quiet-link" data-action="open-guide">' + S.icon('circle-help', 16) + ' Guide</button>' +
+          '<a class="home-quiet-link" href="aide-ia.html">' + S.icon('sparkles', 16) + ' Aide IA</a>' +
+          '<span class="home-quiet-slot" data-sync-slot></span>' +
+          (!S.isStandalone() && !st.settings.installDismissed ? '<button type="button" class="home-quiet-link" data-action="install-app">' + S.icon('smartphone', 16) + ' Installer l’app</button>' : '') +
+          (isAdmin ? '<a class="home-quiet-link" href="aide-ia.html#adminSection">' + S.icon('shield', 16) + ' Administration</a>' : '') +
+        '</nav>';
+      }
+      var footer = '<p class="footer-note">Par défaut, tes données restent sur cet appareil. La synchronisation est optionnelle et demandée avec ton accord.</p>';
+      var html = '<div class="page-head home-head"><div><div class="eyebrow">Vue d’ensemble</div><h1 class="page-title">' + greeting() + '</h1><p class="page-sub">' + S.esc(dateLong) + ' · tes prochaines échéances et ton budget en un coup d’œil.</p></div><div class="page-actions"><button type="button" class="btn btn-primary home-add" data-action="quick-add">' + S.icon('plus', 18) + ' Ajouter</button></div></div>';
 
-      var html = '<div class="page-head"><div><div class="eyebrow">Vue d’ensemble</div><h1 class="page-title">' + greeting() + '</h1><p class="page-sub">' + S.esc(dateLong) + ' · voici où en sont tes abonnements, achats et échéances.</p></div><div class="page-actions"><button type="button" class="btn btn-primary" data-action="quick-add">' + S.icon('plus', 17) + ' Ajouter</button></div></div>';
-
-      html += '<section class="hero" aria-label="Résumé des abonnements">' +
-        '<div class="hero-top"><div><div class="hero-label">' + S.icon('credit-card', 15) + ' Coût mensuel de tes abonnements actifs</div>' +
-        '<div class="hero-amount" data-countup="' + monthly + '" aria-label="' + S.esc(S.money(monthly)) + '">' + S.money(monthly) + '</div>' +
-        '<div class="hero-sub">' + (active.length ? S.plural(active.length, '1 abonnement actif', active.length + ' abonnements actifs') + ' · soit ' + S.money(yearly) + ' sur un an' : 'Aucun abonnement actif pour l’instant') + '</div></div>' +
-        '<div class="hero-orb" aria-hidden="true">' + S.icon('piggy-bank', 24) + '</div></div>' +
-        '<div class="hero-grid">' +
-          '<div class="hero-mini"><span>' + S.icon('calendar', 13) + (next ? 'Prochain prélèvement · ' + S.esc(next.name) : 'Prochain prélèvement') + '</span><strong>' + (next ? S.money(next.amount) + ' · ' + S.fmtDate(next.nextDate, 'short') : '—') + '</strong></div>' +
-          '<div class="hero-mini"><span>' + S.icon('repeat', 13) + ' Abonnements actifs</span><strong>' + active.length + '</strong></div>' +
-        '</div>' +
-      '</section>';
-
-      html += '<div class="stat-grid">' +
-        '<a class="stat" href="purchases.html"><div class="stat-ico ico-blue">' + S.icon('shopping-bag', 18) + '</div><div><strong>' + st.purchases.length + '</strong><span> ' + S.plural(st.purchases.length, 'achat enregistré', 'achats enregistrés') + '</span><small>' + S.money(S.totalPurchases()) + ' au total</small></div></a>' +
-        '<a class="stat" href="documents.html"><div class="stat-ico ico-violet">' + S.icon('file-text', 18) + '</div><div><strong>' + st.documents.length + '</strong><span> ' + S.plural(st.documents.length, 'document', 'documents') + '</span><small>' + (st.documents.length ? S.fmtBytes(docsBytes) + ' stockés' : 'Tickets et factures') + '</small></div></a>' +
-        '<a class="stat" href="garanties.html?tab=warranties"><div class="stat-ico ico-amber">' + S.icon('shield', 18) + '</div><div><strong>' + soonWarranties + '</strong><span> ' + S.plural(soonWarranties, 'garantie à surveiller', 'garanties à surveiller') + '</span><small>' + (soonWarranties ? 'Expire sous ' + S.state.settings.warrantyDays + ' jours' : 'Aucune alerte') + '</small></div></a>' +
-        '<a class="stat" href="garanties.html?tab=returns"><div class="stat-ico ico-pink">' + S.icon('rotate-ccw', 18) + '</div><div><strong>' + soonReturns + '</strong><span> ' + S.plural(soonReturns, 'retour proche', 'retours proches') + '</span><small>' + (soonReturns ? 'Date limite proche' : 'Aucune urgence') + '</small></div></a>' +
-      '</div>';
-
-      html += '<div class="section-head"><div class="section-title">' + S.icon('plus', 17) + ' Ajouter quelque chose</div></div>' +
-        '<div class="quick-grid">' +
-          '<a class="quick" href="abonnements.html?new=1"><span class="stat-ico ico-emerald">' + S.icon('repeat', 19) + '</span><span>Un abonnement</span></a>' +
-          '<a class="quick" href="achats.html?new=1"><span class="stat-ico ico-blue">' + S.icon('shopping-bag', 19) + '</span><span>Un achat</span></a>' +
-          '<a class="quick" href="documents.html?new=1"><span class="stat-ico ico-violet">' + S.icon('file-text', 19) + '</span><span>Un document</span></a>' +
-        '</div>';
-
-      if (!S.isStandalone() && !st.settings.installDismissed) {
-        html += '<div class="install-banner" style="margin-top:12px"><span class="stat-ico ico-emerald">' + S.icon('smartphone', 20) + '</span><div class="row-main"><strong>SAVELY sur ton écran d’accueil</strong><p>Installe l’application pour qu’elle s’ouvre en plein écran comme une app.</p></div><button type="button" class="btn btn-soft btn-sm" data-action="install-app">Installer</button><button type="button" class="icon-btn" data-action="dismiss-install" aria-label="Masquer">' + S.icon('x', 16) + '</button></div>';
+      if (isEmpty) {
+        html += '<section class="home-start" aria-labelledby="homeStartTitle">' +
+          '<span class="home-start-icon" aria-hidden="true">' + S.icon('wallet', 27) + '</span>' +
+          '<h2 id="homeStartTitle">Ton suivi commence ici</h2>' +
+          '<p>Ajoute un abonnement avec son montant et sa date de renouvellement : tu verras ici ta prochaine échéance, ton coût mensuel et les alertes utiles. Tes informations restent sur cet appareil.</p>' +
+          '<div class="home-start-actions"><a class="btn btn-primary" href="abonnements.html?new=1">' + S.icon('plus', 17) + ' Ajouter un abonnement</a><a class="btn btn-ghost" href="achats.html?new=1">' + S.icon('shopping-bag', 17) + ' Ajouter un achat</a></div>' +
+          '<ul class="home-start-points">' +
+            '<li>' + S.icon('calendar', 18) + '<div><strong>Échéances à venir</strong><span>Les prochains prélèvements, classés par date, avec leur montant.</span></div></li>' +
+            '<li>' + S.icon('credit-card', 18) + '<div><strong>Coût mensuel réel</strong><span>Le total de tes abonnements actifs, mois par mois et sur un an.</span></div></li>' +
+            '<li>' + S.icon('bell', 18) + '<div><strong>Alertes avant la date limite</strong><span>Garanties, retours et offres qui approchent apparaissent ici.</span></div></li>' +
+          '</ul>' +
+        '</section>' + quietBar() + footer;
+        return html;
       }
 
-      html += '<div class="dash-grid">' +
-        '<section class="panel"><div class="panel-head"><div class="panel-title">' + S.icon('calendar', 18) + ' Prochaines échéances</div>' + (upcoming.length ? '<a class="section-link" href="abonnements.html">Tout voir ' + S.icon('chevron-right', 14) + '</a>' : '') + '</div>' +
-        (upcoming.length || overdue.length ? (overdue.length && !upcoming.some(function (s) { return s.id === overdue[0].id; }) ? overdue.slice(0, 1).map(upcomingItem).join('') : '') + upcoming.map(upcomingItem).join('') : '<div class="empty" style="padding:26px 16px;border-style:solid"><div class="empty-ico">' + S.icon('calendar', 24) + '</div><h3>Aucune échéance planifiée</h3><p>Ajoute ton premier abonnement avec sa date de prochain prélèvement : SAVELY calculera le coût réel et te préviendra avant.</p><a class="btn btn-primary btn-sm" href="abonnements.html?new=1">' + S.icon('plus', 15) + ' Ajouter un abonnement</a></div>') +
-        '</section>' +
-        '<section class="panel"><div class="panel-head"><div class="panel-title">' + S.icon('bell', 18) + ' À ne pas manquer</div>' + (alerts.length ? '<a class="section-link" href="notifications.html">Alertes ' + S.icon('chevron-right', 14) + '</a>' : '') + '</div>' +
-        (alerts.length ? alerts.slice(0, 4).map(function (a) {
-          return '<a class="alert-item" href="' + a.href + '"><span class="alert-ico ' + a.cls + '">' + S.icon(a.icon, 17) + '</span><div class="row-main"><strong>' + S.esc(a.title) + '</strong><p>' + S.esc(a.text) + '</p></div></a>';
-        }).join('') : '<div class="empty" style="padding:26px 16px;border-style:solid"><div class="empty-ico" style="background:var(--emerald-soft)">' + S.icon('check-circle', 26) + '</div><h3>Rien d’urgent aujourd’hui</h3><p>Les garanties, retours et offres qui approchent de leur date limite apparaîtront ici automatiquement.</p></div>') +
-        '</section>' +
-      '</div>';
+      var nextMain;
+      if (next) {
+        var parts = S.fmtDateParts(next.nextDate);
+        var nd = S.diffDays(S.todayISO(), next.nextDate);
+        var dateCls = nd < 0 ? ' late' : (nd <= reminderDays ? ' soon' : '');
+        var nextWhen = nd < 0 ? 'en retard' : S.relativeDay(next.nextDate);
+        nextMain = '<div class="home-next-main">' +
+          '<div class="upcoming-date home-date-badge' + dateCls + '"><strong>' + parts.day + '</strong><span>' + S.esc(parts.month) + '</span></div>' +
+          '<div class="home-next-copy"><div class="home-next-name">' + S.esc(next.name) + '</div><div class="home-next-meta">' + S.esc(S.FREQUENCIES[next.frequency].label) + ' <span class="sep"></span> ' + S.esc(next.category) + ' <span class="sep"></span> ' + nextWhen + '</div></div>' +
+          '<div class="home-next-price"><strong>' + S.money(next.amount) + '</strong><span>' + S.fmtDate(next.nextDate, 'short') + '</span></div>' +
+        '</div>';
+      } else {
+        nextMain = '<div class="empty compact"><div class="empty-ico">' + S.icon('calendar', 23) + '</div><h3>Aucune échéance planifiée</h3><p>Ajoute une date de prélèvement à un abonnement actif pour voir ici ta prochaine échéance.</p><a class="btn btn-primary btn-sm" href="abonnements.html?new=1">' + S.icon('plus', 15) + ' Ajouter un abonnement</a></div>';
+      }
+      var rest = upcoming.slice(1);
+      if (rest.length) nextMain += '<div class="home-next-list" aria-label="Autres échéances">' + rest.map(upcomingItem).join('') + '</div>';
 
-      html += '<div class="dash-grid">' +
-        '<section class="panel"><div class="panel-head"><div class="panel-title">' + S.icon('piggy-bank', 18) + ' Suggestions d’économies</div></div>' +
-        (suggestions.length ? suggestions.map(function (s) {
-          return '<a class="suggestion" href="' + s.href + '"><span class="stat-ico ' + s.cls + '">' + S.icon(s.icon, 17) + '</span><div class="row-main"><strong>' + S.esc(s.title) + '</strong><p>' + S.esc(s.text) + '</p></div><span class="row-chev">' + S.icon('chevron-right', 16) + '</span></a>';
-        }).join('') : '<div class="empty" style="padding:26px 16px;border-style:solid"><div class="empty-ico">' + S.icon('badge-percent', 24) + '</div><h3>Pas encore de piste évidente</h3><p>Ajoute des paiements ou une date de dernière utilisation : SAVELY calculera ici les abonnements coûteux, les hausses de prix et les échéances à revoir.</p></div>') +
+      html += '<section class="home-focus" aria-label="Prochaines échéances et coût mensuel">' +
+        '<section class="home-next" aria-label="Prochaines échéances">' +
+          '<div class="home-card-head"><div class="home-kicker">' + S.icon('calendar', 15) + ' Prochaines échéances</div>' + (upcoming.length ? '<a class="section-link" href="abonnements.html">Tout voir ' + S.icon('chevron-right', 14) + '</a>' : '') + '</div>' +
+          nextMain +
         '</section>' +
-        '<section class="panel"><div class="panel-head"><div class="panel-title">' + S.icon('trend', 18) + ' Abonnements par catégorie</div></div>' +
-        (bars || '<div class="empty" style="padding:26px 16px;border-style:solid"><div class="empty-ico">' + S.icon('trend', 24) + '</div><h3>Aucune dépense à répartir</h3><p>Dès que tu ajoutes un abonnement actif, tu verras combien chaque catégorie te coûte par mois.</p></div>') +
-        '</section>' +
+        '<aside class="home-cost" aria-label="Coût mensuel des abonnements actifs">' +
+          '<div class="home-cost-top"><div class="home-kicker">' + S.icon('credit-card', 15) + ' Coût mensuel</div>' +
+          '<div class="home-cost-value" data-countup="' + monthly + '" aria-label="' + S.esc(S.money(monthly)) + '">' + S.money(monthly) + '</div>' +
+          '<p class="home-cost-sub">' + (active.length ? S.plural(active.length, '1 abonnement actif', active.length + ' abonnements actifs') + ' · ' + S.money(yearly) + ' sur un an' : 'Aucun abonnement actif. Ajoute-en un pour calculer ton coût mensuel.') + '</p></div>' +
+          '<dl class="home-cost-facts">' +
+            '<div class="home-cost-fact"><dt>' + S.icon('calendar', 14) + ' Prochain paiement</dt><dd>' + (next ? S.money(next.amount) + ' · ' + S.fmtDate(next.nextDate, 'short') : '—') + '</dd></div>' +
+            '<div class="home-cost-fact"><dt>' + S.icon('repeat', 14) + ' Abonnements actifs</dt><dd>' + active.length + '</dd></div>' +
+          '</dl>' +
+          (!active.length ? '<a class="btn btn-ghost btn-sm btn-block" href="abonnements.html?new=1">' + S.icon('plus', 15) + ' Ajouter un abonnement</a>' : '') +
+        '</aside>' +
+      '</section>';
+
+      if (alerts.length) {
+        html += '<section class="panel home-alerts" aria-label="À ne pas manquer"><div class="panel-head"><div class="panel-title">' + S.icon('bell', 18) + ' À ne pas manquer</div><a class="section-link" href="notifications.html">Alertes ' + S.icon('chevron-right', 14) + '</a></div>' +
+          alerts.slice(0, 4).map(function (a) {
+            return '<a class="alert-item" href="' + a.href + '"><span class="alert-ico ' + a.cls + '">' + S.icon(a.icon, 17) + '</span><div class="row-main"><strong>' + S.esc(a.title) + '</strong><p>' + S.esc(a.text) + '</p></div></a>';
+          }).join('') + '</section>';
+      } else {
+        html += '<section class="home-calm" aria-label="À ne pas manquer"><div class="home-calm-main"><span class="home-calm-ico">' + S.icon('check-circle', 20) + '</span><div><strong>Rien d’urgent aujourd’hui</strong><p>Les garanties, retours et offres qui approchent de leur date limite apparaîtront ici.</p></div></div><a class="btn btn-ghost btn-sm" href="garanties.html">Voir mes garanties</a></section>';
+      }
+
+      function statItem(href, iconName, value, singular, plural, detail) {
+        return '<a class="stat home-stat" href="' + href + '"><span class="stat-ico">' + S.icon(iconName, 18) + '</span><div><strong>' + value + '</strong><span>' + S.esc(S.plural(value, singular, plural)) + '</span><small>' + S.esc(detail) + '</small></div></a>';
+      }
+      html += '<div class="section-head home-section-head"><div class="section-title">En un coup d’œil</div></div>' +
+        '<div class="stat-grid home-stats">' +
+          statItem('achats.html', 'shopping-bag', st.purchases.length, 'achat enregistré', 'achats enregistrés', S.money(S.totalPurchases()) + ' au total') +
+          statItem('documents.html', 'file-text', st.documents.length, 'document', 'documents', st.documents.length ? S.fmtBytes(docsBytes) + ' stockés' : 'Tickets et factures') +
+          statItem('garanties.html?tab=warranties', 'shield', soonWarranties, 'garantie à surveiller', 'garanties à surveiller', soonWarranties ? 'Expire sous ' + st.settings.warrantyDays + ' jours' : 'Aucune alerte') +
+          statItem('garanties.html?tab=returns', 'rotate-ccw', soonReturns, 'retour proche', 'retours proches', soonReturns ? 'Date limite proche' : 'Aucune urgence') +
+        '</div>';
+
+      var suggestionsHTML = suggestions.length ? suggestions.map(function (s) {
+        return '<a class="suggestion" href="' + s.href + '"><span class="stat-ico ico-emerald">' + S.icon(s.icon, 17) + '</span><div class="row-main"><strong>' + S.esc(s.title) + '</strong><p>' + S.esc(s.text) + '</p></div><span class="row-chev">' + S.icon('chevron-right', 16) + '</span></a>';
+      }).join('') : '<div class="empty compact"><div class="empty-ico">' + S.icon('badge-percent', 23) + '</div><h3>Pas encore de piste évidente</h3><p>Ajoute des paiements ou une date de dernière utilisation : SAVELY calculera ici les abonnements coûteux, les hausses de prix et les échéances à revoir.</p><a class="btn btn-ghost btn-sm" href="abonnements.html">Voir mes abonnements</a></div>';
+      var categoriesHTML = bars || '<div class="empty compact"><div class="empty-ico">' + S.icon('trend', 23) + '</div><h3>Aucune dépense à répartir</h3><p>Dès que tu ajoutes un abonnement actif, tu verras combien chaque catégorie te coûte par mois.</p><a class="btn btn-ghost btn-sm" href="abonnements.html?new=1">' + S.icon('plus', 15) + ' Ajouter un abonnement</a></div>';
+      html += '<div class="dash-grid home-insights">' +
+        '<section class="panel"><div class="panel-head"><div class="panel-title">' + S.icon('piggy-bank', 18) + ' Suggestions d’économies</div></div>' + suggestionsHTML + '</section>' +
+        '<section class="panel"><div class="panel-head"><div class="panel-title">' + S.icon('trend', 18) + ' Abonnements par catégorie</div></div>' + categoriesHTML + '</section>' +
       '</div>';
 
       if (recentPurchases.length) {
-        html += '<div class="section-head"><div class="section-title">' + S.icon('shopping-bag', 17) + ' Derniers achats</div><a class="section-link" href="achats.html">Tout voir ' + S.icon('chevron-right', 14) + '</a></div><div class="list">' + recentPurchases.map(function (p) {
+        html += '<div class="section-head home-section-head"><div class="section-title">' + S.icon('shopping-bag', 17) + ' Derniers achats</div><a class="section-link" href="achats.html">Tout voir ' + S.icon('chevron-right', 14) + '</a></div><div class="list home-list">' + recentPurchases.map(function (p) {
           return '<a class="row-card" href="achats.html?open=' + encodeURIComponent(p.id) + '">' + S.avatar(p.name, S.purMeta(p.category)) + '<div class="row-main"><div class="row-title">' + S.esc(p.name) + '</div><div class="row-sub">' + S.esc(p.category || 'Autre') + (p.store ? ' <span class="sep"></span> ' + S.esc(p.store) : '') + ' <span class="sep"></span> ' + S.fmtDate(p.date) + '</div></div><div class="row-right"><span class="row-amount">' + S.money(p.amount) + '</span></div></a>';
         }).join('') + '</div>';
       }
 
-      html += S.spendingChartHTML();
-      html += '<p class="footer-note">SAVELY enregistre Tes données uniquement sur cet appareil. Rien n’est envoyé à un serveur.</p>';
+      var hasExpenses = st.purchases.length > 0 || st.subscriptions.some(function (sub) { return Array.isArray(sub.payments) && sub.payments.length > 0; });
+      if (hasExpenses) html += S.spendingChartHTML();
+      html += quietBar() + footer;
       return html;
     },
     mount: function (view) {}
@@ -5420,12 +5459,30 @@
       });
     }
     var view = document.getElementById('view');
-    if (view && document.body.dataset.page === 'dashboard' && !document.getElementById('centerSyncCard')) {
-      var wrap = document.createElement('div'); wrap.id = 'centerSyncCard'; wrap.style.cssText = 'display:flex;justify-content:center;margin:0 0 16px';
-      wrap.innerHTML = '<div class="panel" style="width:min(100%,540px);text-align:center;padding:18px"><div style="font-weight:900;font-size:16px;margin-bottom:5px">Synchroniser avec mon compte</div><p class="small muted" style="margin:0 0 12px;line-height:1.5">Retrouve tes abonnements sur tous tes appareils, avec ton accord.</p><button type="button" id="centerSyncBtn" class="btn btn-primary">Synchroniser avec mon compte</button><div id="centerSyncStatus" class="small muted" style="margin-top:8px"></div></div>';
-      view.insertBefore(wrap, view.firstChild);
-      wrap.querySelector('#centerSyncBtn').addEventListener('click', function () { window.SAVELY_SYNC_NOW(); });
-      var status = wrap.querySelector('#centerSyncStatus'); status.textContent = S.serverSession ? (S.serverSyncEnabled() ? 'Synchronisation active pour ' + (S.serverSession.email || 'ton compte') : 'Synchronisation désactivée — clique pour l’activer.') : 'Connexion Google requise pour synchroniser.';
+    if (view && document.body.dataset.page === 'dashboard') {
+      var slot = view.querySelector('[data-sync-slot]');
+      if (slot && !document.getElementById('centerSyncBtn')) {
+        var hasSession = !!(S.serverSession && S.serverSession.token);
+        var syncOn = S.serverSyncEnabled();
+        var btn = document.createElement('button');
+        btn.type = 'button'; btn.id = 'centerSyncBtn'; btn.className = 'home-quiet-link';
+        btn.innerHTML = S.icon('repeat', 16) + ' ' + (hasSession ? (syncOn ? 'Synchroniser' : 'Activer la synchro') : 'Se connecter');
+        slot.appendChild(btn);
+        var note = document.createElement('div');
+        note.id = 'centerSyncCard'; note.className = 'home-tools-note';
+        note.innerHTML = '<span id="centerSyncStatus"></span>';
+        var bar = view.querySelector('.home-quiet-bar');
+        if (bar) bar.insertAdjacentElement('afterend', note);
+        var status = note.querySelector('#centerSyncStatus');
+        if (!S.serverSession) {
+          status.textContent = 'Connexion Google requise pour synchroniser.';
+          btn.addEventListener('click', function () { window.location.href = 'aide-ia.html'; });
+        } else {
+          var mail = (S.serverSession.account && S.serverSession.account.email) || S.serverSession.email || 'ton compte';
+          status.textContent = syncOn ? 'Synchronisation active pour ' + mail + '.' : 'Synchronisation désactivée — rien n’est envoyé sans ton accord.';
+          btn.addEventListener('click', function () { window.SAVELY_SYNC_NOW(); });
+        }
+      }
     }
   };
   var origRender = S.renderCurrent;
@@ -5519,6 +5576,8 @@
     document.body.appendChild(m);
     m.querySelector('#savelyWelcomeStart').addEventListener('click', function () { var pr = loadPrefs(); pr.guideDone = true; savePrefs(pr); m.remove(); });
   }
+  S.openGuide = openHelp;
+  S.actions['open-guide'] = function () { openHelp(); };
   S.enhanceGuideUI = function () {
     injectStyles(); applyPrefs();
     if (document.getElementById('authScreen')) return;
@@ -5543,7 +5602,7 @@
     var isAdmin = !!(S.serverSession && S.serverSession.account && S.serverSession.account.role === 'admin');
     var btn = document.getElementById('savelyAdminBtn');
     if (isAdmin && !document.getElementById('authScreen')) {
-      if (!btn) { btn = document.createElement('a'); btn.id = 'savelyAdminBtn'; btn.className = 'savely-admin-btn'; btn.href = 'aide-ia.html#adminSection'; btn.innerHTML = '🛡 Admin'; document.body.appendChild(btn); }
+      if (!btn) { btn = document.createElement('a'); btn.id = 'savelyAdminBtn'; btn.className = 'savely-admin-btn'; btn.href = 'aide-ia.html#adminSection'; btn.setAttribute('aria-label', 'Administration SAVELY'); btn.innerHTML = S.icon('shield', 15) + ' Admin'; document.body.appendChild(btn); }
       btn.classList.add('show');
     } else if (btn) btn.classList.remove('show');
     if (location.pathname.endsWith('aide-ia.html') && location.hash === '#adminSection') setTimeout(function () { var el = document.getElementById('adminSection'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 250);
